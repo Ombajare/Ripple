@@ -2,13 +2,12 @@
  * input.ts — Pointer Events handler.
  *
  * Uses the Pointer Events API so the same code handles mouse, touch, and
- * stylus. Scroll, zoom, and text-selection are all suppressed.
+ * stylus. Scroll, zoom, and text-selection on the canvas are handled via
+ * CSS (`touch-action: none` on `#canvas` and `overscroll-behavior: none` on
+ * `html, body`) so HUD buttons and Feel Test form fields work natively.
  *
- * Speed tracking: a small ring buffer of recent pointermove samples per pointer
- * is maintained so that drag speed (px/ms) at the moment of a tap is available
- * to the caller. A still click/tap reports speed ≈ 0.
- *
- * Multi-touch: detects 3-finger taps to toggle the hidden debug panel.
+ * Multi-touch: detects 3 concurrent active pointers on the canvas once per
+ * gesture to toggle the hidden debug panel.
  */
 
 import {
@@ -16,9 +15,13 @@ import {
   computePointerSpeed,
   type PointerSample,
 } from "./logic/coordinates.js";
-import { isThreeFingerCount, isDebugKeyShortcut } from "./logic/inputGesture.js";
+import {
+  isThreeFingerCount,
+  isDebugKeyShortcut,
+  isEditableTarget,
+} from "./logic/inputGesture.js";
 
-/** Canvas coordinates are in physical pixels (CSS pixels × devicePixelRatio). */
+/** Canvas coordinates are in physical pixels (CSS pixels × effective scale). */
 export type TapCallback = (
   x: number,
   y: number,
@@ -59,6 +62,7 @@ export function attachInput(
 ): () => void {
   const dpr = (): number => window.devicePixelRatio || 1;
   const activePointers = new Set<number>();
+  let threeFingerTriggered = false;
 
   function toCssPx(e: PointerEvent): { x: number; y: number } {
     const rect = canvas.getBoundingClientRect();
@@ -66,13 +70,20 @@ export function attachInput(
   }
 
   function handlePointerDown(e: PointerEvent): void {
+    if (e.target !== canvas) return;
+
     e.preventDefault();
-    canvas.setPointerCapture(e.pointerId);
+    try {
+      canvas.setPointerCapture?.(e.pointerId);
+    } catch {
+      /* synthetic test events may not have an active pointer */
+    }
 
     activePointers.add(e.pointerId);
 
-    // 3-finger tap check via concurrent active pointers
-    if (isThreeFingerCount(activePointers.size)) {
+    // Single trigger for 3-finger gesture per touch sequence
+    if (!threeFingerTriggered && isThreeFingerCount(activePointers.size)) {
+      threeFingerTriggered = true;
       onThreeFingerTap?.();
     }
 
@@ -89,6 +100,7 @@ export function attachInput(
   }
 
   function handlePointerMove(e: PointerEvent): void {
+    if (e.target !== canvas) return;
     const { x, y } = toCssPx(e);
     recordMove(e.pointerId, x, y);
     onActivity?.();
@@ -96,19 +108,15 @@ export function attachInput(
 
   function handlePointerUp(e: PointerEvent): void {
     activePointers.delete(e.pointerId);
+    if (activePointers.size < 3) {
+      threeFingerTriggered = false;
+    }
     moveHistory.delete(e.pointerId);
     onActivity?.();
   }
 
-  function handleTouchStart(e: TouchEvent): void {
-    e.preventDefault();
-    // Native multi-touch gesture detection
-    if (e.touches && isThreeFingerCount(e.touches.length)) {
-      onThreeFingerTap?.();
-    }
-  }
-
   function handleKeyDown(e: KeyboardEvent): void {
+    if (isEditableTarget(e.target)) return;
     // Desktop convenience shortcut: Backquote (`) or Shift+D toggles debug
     if (isDebugKeyShortcut(e.code, e.shiftKey)) {
       onThreeFingerTap?.();
@@ -119,19 +127,13 @@ export function attachInput(
     e.preventDefault();
   }
 
-  function absorbPassive(e: Event): void {
-    e.preventDefault();
-  }
-
   canvas.addEventListener("pointerdown", handlePointerDown);
   canvas.addEventListener("pointermove", handlePointerMove);
   canvas.addEventListener("pointerup", handlePointerUp);
   canvas.addEventListener("pointercancel", handlePointerUp);
+  canvas.addEventListener("lostpointercapture", handlePointerUp);
   canvas.addEventListener("contextmenu", handleContextMenu);
 
-  window.addEventListener("touchstart", handleTouchStart, { passive: false });
-  window.addEventListener("wheel", absorbPassive, { passive: false });
-  window.addEventListener("touchmove", absorbPassive, { passive: false });
   window.addEventListener("keydown", handleKeyDown);
 
   return function cleanup(): void {
@@ -139,12 +141,11 @@ export function attachInput(
     canvas.removeEventListener("pointermove", handlePointerMove);
     canvas.removeEventListener("pointerup", handlePointerUp);
     canvas.removeEventListener("pointercancel", handlePointerUp);
+    canvas.removeEventListener("lostpointercapture", handlePointerUp);
     canvas.removeEventListener("contextmenu", handleContextMenu);
-    window.removeEventListener("touchstart", handleTouchStart);
-    window.removeEventListener("wheel", absorbPassive);
-    window.removeEventListener("touchmove", absorbPassive);
     window.removeEventListener("keydown", handleKeyDown);
     moveHistory.clear();
     activePointers.clear();
+    threeFingerTriggered = false;
   };
 }

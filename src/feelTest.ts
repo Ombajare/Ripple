@@ -225,6 +225,9 @@ export function showObservationForm(): void {
     zIndex: "99999",
     padding: "16px",
     boxSizing: "border-box",
+    touchAction: "auto",
+    userSelect: "text",
+    WebkitUserSelect: "text",
   });
 
   // Stop events from reaching canvas
@@ -279,6 +282,8 @@ export function showObservationForm(): void {
             font-size: 13px;
             box-sizing: border-box;
             outline: none;
+            user-select: text;
+            -webkit-user-select: text;
           "/>
         </div>
 
@@ -318,6 +323,8 @@ export function showObservationForm(): void {
             box-sizing: border-box;
             outline: none;
             resize: vertical;
+            user-select: text;
+            -webkit-user-select: text;
           "></textarea>
         </div>
 
