@@ -330,7 +330,11 @@ function resizeCanvas(): void {
 
   _canvas.width = newW;
   _canvas.height = newH;
-  _ctx.fillStyle = `rgba(0,0,0,${CONFIG.renderer.fadeAlpha})`;
+  const fadeAlpha =
+    CONFIG.renderer.ringFadeCurve === "v2"
+      ? CONFIG.renderer.fadeAlphaV2
+      : CONFIG.renderer.fadeAlpha;
+  _ctx.fillStyle = `rgba(0,0,0,${fadeAlpha})`;
 
   if (prevW > 0 && prevH > 0) {
     const sx = newW / prevW;
@@ -418,8 +422,12 @@ function render(now: number): void {
   }
 
   // ── 1. Trail fade overlay ─────────────────────────────────────────────────
+  const fadeAlpha =
+    CONFIG.renderer.ringFadeCurve === "v2"
+      ? CONFIG.renderer.fadeAlphaV2
+      : CONFIG.renderer.fadeAlpha;
   ctx.globalCompositeOperation = "source-over";
-  ctx.fillStyle = `rgba(0,0,0,${CONFIG.renderer.fadeAlpha})`;
+  ctx.fillStyle = `rgba(0,0,0,${fadeAlpha})`;
   ctx.fillRect(0, 0, _canvas.width, _canvas.height);
 
   // ── 2. Additive blending pass ─────────────────────────────────────────────
@@ -553,9 +561,17 @@ function acquireShimmer(): ShimmerParticle {
 
 function renderRings(ctx: CanvasRenderingContext2D, now: number, dpr: number): void {
   const reducedMotion = isReducedMotionActive();
+  const curve = CONFIG.renderer.ringFadeCurve;
+  const isV2 = curve === "v2";
+  const configuredGlowLayers = isV2
+    ? CONFIG.renderer.v2GlowLayers
+    : CONFIG.renderer.standardGlowLayers;
   const maxGlowLayers = isLowDetailMode
     ? CONFIG.performance.lowDetailGlowLayers
-    : CONFIG.renderer.standardGlowLayers;
+    : configuredGlowLayers;
+  const coreAlphaScale = isV2 ? CONFIG.renderer.v2CoreAlphaScale : 1;
+  const outerAlphaScale = isV2 ? CONFIG.renderer.v2OuterAlphaScale : 0.25;
+  const lightness = isV2 ? CONFIG.renderer.v2LightnessPct : 72;
 
   for (let i = 0; i < CONFIG.renderer.maxRings; i++) {
     const ring = rings[i];
@@ -571,6 +587,7 @@ function renderRings(ctx: CanvasRenderingContext2D, now: number, dpr: number): v
       ring.isSoftSpawn,
       reducedMotion,
       CONFIG.safety.reducedMotionSoftAttackMs,
+      curve,
     );
 
     if (alpha <= 0.005) continue;
@@ -579,10 +596,10 @@ function renderRings(ctx: CanvasRenderingContext2D, now: number, dpr: number): v
 
     for (let g = maxGlowLayers - 1; g >= 0; g--) {
       const spread = g * 3 * dpr;
-      const glowAlpha = alpha * (g === 0 ? 1 : 0.25 / g);
+      const glowAlpha = alpha * (g === 0 ? coreAlphaScale : outerAlphaScale / g);
       ctx.beginPath();
       ctx.arc(ring.x, ring.y, Math.max(1, ring.radius - spread * 0.5), 0, Math.PI * 2);
-      ctx.strokeStyle = `hsla(${ring.hue}, 100%, 72%, ${glowAlpha.toFixed(3)})`;
+      ctx.strokeStyle = `hsla(${ring.hue}, 100%, ${lightness}%, ${glowAlpha.toFixed(3)})`;
       ctx.lineWidth = baseLineWidth + spread;
       ctx.stroke();
     }
