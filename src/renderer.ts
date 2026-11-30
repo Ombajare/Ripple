@@ -15,6 +15,7 @@
 
 import { CONFIG } from "./config.js";
 import { playInterferenceReward, getFrequencyForX } from "./audio.js";
+import { computeRingAlpha, easeOutQuart } from "./logic/ring.js";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -517,14 +518,13 @@ function renderRings(ctx: CanvasRenderingContext2D, now: number, dpr: number): v
     const t = elapsed / ring.lifetime;
     if (t >= 1) continue;
 
-    let alpha = (1 - t) * Math.sin(Math.PI * Math.min(t * 4, 1));
-
-    // Flash safety / Reduced motion soft attack ramp
-    if (ring.isSoftSpawn) {
-      const softRamp = Math.min(1, elapsed / CONFIG.safety.reducedMotionSoftAttackMs);
-      alpha *= softRamp;
-      if (reducedMotion) alpha *= 0.75;
-    }
+    const alpha = computeRingAlpha(
+      t,
+      elapsed,
+      ring.isSoftSpawn,
+      reducedMotion,
+      CONFIG.safety.reducedMotionSoftAttackMs,
+    );
 
     if (alpha <= 0.005) continue;
 
@@ -634,10 +634,4 @@ function renderFireflies(
     ctx.fillStyle = `hsla(${f.hue}, 100%, 85%, ${(pulseAlpha * 0.9).toFixed(3)})`;
     ctx.fill();
   }
-}
-
-// ─── Easing ───────────────────────────────────────────────────────────────────
-
-function easeOutQuart(t: number): number {
-  return 1 - Math.pow(1 - t, 4);
 }

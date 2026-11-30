@@ -15,6 +15,7 @@
 import { CONFIG } from "./config.js";
 import { SCALES, DEFAULT_SCALE_ID } from "./scales.js";
 import type { ScalePreset } from "./scales.js";
+import { speedToVolume, selectVoiceSlot } from "./logic/audioMath.js";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -174,10 +175,11 @@ export function playPing(
   const cutoff = lerp(CONFIG.audio.cutoffTopHz, CONFIG.audio.cutoffBottomHz, yN);
   const reverbWet = lerp(CONFIG.audio.reverbWetTop, CONFIG.audio.reverbWetBottom, yN);
 
-  const rawVol = clamp(
-    CONFIG.audio.volumeMin + speed * CONFIG.audio.speedScale,
+  const rawVol = speedToVolume(
+    speed,
     CONFIG.audio.volumeMin,
     CONFIG.audio.volumeMax,
+    CONFIG.audio.speedScale,
   );
   const volume = rawVol * volumeMultiplier;
 
@@ -482,21 +484,18 @@ function disconnectVoiceNodes(n: VoiceNodes): void {
 }
 
 function acquireVoice(): Voice {
-  for (const v of pool) {
-    if (!v.alive) return v;
+  const decision = selectVoiceSlot(pool, CONFIG.audio.maxVoices);
+  if (decision.kind === "reuse") {
+    return pool[decision.index]!;
   }
-
-  if (pool.length < CONFIG.audio.maxVoices) {
+  if (decision.kind === "grow") {
     const v: Voice = { alive: false, bornAt: 0, nodes: null };
     pool.push(v);
     return v;
   }
 
   // Evict oldest voice with smooth 50ms fade
-  let oldest = pool[0]!;
-  for (const v of pool) {
-    if (v.bornAt < oldest.bornAt) oldest = v;
-  }
+  const oldest = pool[decision.index]!;
 
   if (oldest.nodes && ctx) {
     const t = ctx.currentTime;
@@ -558,10 +557,6 @@ function lerp(a: number, b: number, t: number): number {
 
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
 }
 
 function clampInt(v: number, lo: number, hi: number): number {

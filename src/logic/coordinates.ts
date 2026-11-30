@@ -1,0 +1,41 @@
+/**
+ * logic/coordinates.ts — Pure coordinate mapping and pointer speed calculation.
+ */
+
+export interface PointerSample {
+  x: number;
+  y: number;
+  t: number;
+}
+
+export function mapClientToCanvas(
+  clientX: number,
+  clientY: number,
+  rectLeft: number,
+  rectTop: number,
+  scaleX: number,
+  scaleY: number = scaleX,
+): { x: number; y: number } {
+  return {
+    x: (clientX - rectLeft) * scaleX,
+    y: (clientY - rectTop) * scaleY,
+  };
+}
+
+export function computePointerSpeed(
+  samples: readonly PointerSample[] | undefined,
+  nowMs: number,
+  windowMs: number,
+): number {
+  if (!samples || samples.length < 2) return 0;
+
+  const recent = samples.filter((s) => nowMs - s.t < windowMs);
+  if (recent.length < 2) return 0;
+
+  const first = recent[0]!;
+  const last = recent[recent.length - 1]!;
+  const dx = last.x - first.x;
+  const dy = last.y - first.y;
+  const dt = last.t - first.t;
+  return dt > 0 ? Math.sqrt(dx * dx + dy * dy) / dt : 0;
+}

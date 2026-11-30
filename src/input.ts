@@ -11,6 +11,13 @@
  * Multi-touch: detects 3-finger taps to toggle the hidden debug panel.
  */
 
+import {
+  mapClientToCanvas,
+  computePointerSpeed,
+  type PointerSample,
+} from "./logic/coordinates.js";
+import { isThreeFingerCount, isDebugKeyShortcut } from "./logic/inputGesture.js";
+
 /** Canvas coordinates are in physical pixels (CSS pixels × devicePixelRatio). */
 export type TapCallback = (
   x: number,
@@ -24,14 +31,8 @@ export type ThreeFingerTapCallback = () => void;
 
 // ─── Speed tracker ────────────────────────────────────────────────────────────
 
-interface Sample {
-  x: number;
-  y: number;
-  t: number;
-}
-
 const SAMPLE_WINDOW_MS = 80;
-const moveHistory = new Map<number, Sample[]>();
+const moveHistory = new Map<number, PointerSample[]>();
 
 function recordMove(id: number, x: number, y: number): void {
   let buf = moveHistory.get(id);
@@ -41,22 +42,6 @@ function recordMove(id: number, x: number, y: number): void {
   }
   buf.push({ x, y, t: performance.now() });
   if (buf.length > 8) buf.splice(0, buf.length - 8);
-}
-
-function computeSpeed(id: number): number {
-  const buf = moveHistory.get(id);
-  if (!buf || buf.length < 2) return 0;
-
-  const now = performance.now();
-  const recent = buf.filter((s) => now - s.t < SAMPLE_WINDOW_MS);
-  if (recent.length < 2) return 0;
-
-  const first = recent[0]!;
-  const last = recent[recent.length - 1]!;
-  const dx = last.x - first.x;
-  const dy = last.y - first.y;
-  const dt = last.t - first.t;
-  return dt > 0 ? Math.sqrt(dx * dx + dy * dy) / dt : 0;
 }
 
 // ─── Public API ───────────────────────────────────────────────────────────────
@@ -77,10 +62,7 @@ export function attachInput(
 
   function toCssPx(e: PointerEvent): { x: number; y: number } {
     const rect = canvas.getBoundingClientRect();
-    return {
-      x: (e.clientX - rect.left) * dpr(),
-      y: (e.clientY - rect.top) * dpr(),
-    };
+    return mapClientToCanvas(e.clientX, e.clientY, rect.left, rect.top, dpr());
   }
 
   function handlePointerDown(e: PointerEvent): void {
@@ -90,12 +72,16 @@ export function attachInput(
     activePointers.add(e.pointerId);
 
     // 3-finger tap check via concurrent active pointers
-    if (activePointers.size === 3) {
+    if (isThreeFingerCount(activePointers.size)) {
       onThreeFingerTap?.();
     }
 
     const { x, y } = toCssPx(e);
-    const speed = computeSpeed(e.pointerId);
+    const speed = computePointerSpeed(
+      moveHistory.get(e.pointerId),
+      performance.now(),
+      SAMPLE_WINDOW_MS,
+    );
     moveHistory.delete(e.pointerId);
 
     onActivity?.();
@@ -117,14 +103,14 @@ export function attachInput(
   function handleTouchStart(e: TouchEvent): void {
     e.preventDefault();
     // Native multi-touch gesture detection
-    if (e.touches && e.touches.length === 3) {
+    if (e.touches && isThreeFingerCount(e.touches.length)) {
       onThreeFingerTap?.();
     }
   }
 
   function handleKeyDown(e: KeyboardEvent): void {
     // Desktop convenience shortcut: Backquote (`) or Shift+D toggles debug
-    if (e.code === "Backquote" || (e.shiftKey && e.code === "KeyD")) {
+    if (isDebugKeyShortcut(e.code, e.shiftKey)) {
       onThreeFingerTap?.();
     }
   }
