@@ -1,6 +1,7 @@
 # Dependencies
 node_modules/
 .pnpm-store/
+pnpm-workspace.yaml
 
 # Production build output
 dist/
