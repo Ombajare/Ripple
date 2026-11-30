@@ -1,11 +1,32 @@
 /**
- * logic/coordinates.ts — Pure coordinate mapping and pointer speed calculation.
+ * logic/coordinates.ts — Pure coordinate mapping, DPR capping, and pointer speed calculation.
  */
 
 export interface PointerSample {
   x: number;
   y: number;
   t: number;
+}
+
+export function getEffectiveDpr(
+  devicePixelRatio: number,
+  isEcoMode: boolean,
+  maxDpr: number,
+  ecoMaxDpr: number,
+  capEnabled = true,
+): number {
+  const raw = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
+  if (!capEnabled) return raw;
+  const cap = isEcoMode ? ecoMaxDpr : maxDpr;
+  return Math.min(raw, cap);
+}
+
+export function getCanvasScale(
+  canvasDim: number,
+  rectDim: number,
+  fallbackScale = 1,
+): number {
+  return rectDim > 0 && canvasDim > 0 ? canvasDim / rectDim : fallbackScale;
 }
 
 export function mapClientToCanvas(
