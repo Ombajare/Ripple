@@ -7,12 +7,12 @@
 
 | Concern | Choice |
 |---|---|
-| Bundler | [Vite 5](https://vitejs.dev/) |
+| Bundler | [Vite 6](https://vite.dev/) |
 | Language | TypeScript 5 (strict, ES2022) |
 | Rendering | Canvas 2D with additive blending (`globalCompositeOperation: "lighter"`) |
 | Audio | Web Audio API — purely synthesised (zero audio sample files) |
 | Input | Pointer Events API (mouse, touch, stylus unified with drag-speed & multi-touch) |
-| PWA | Offline Service Worker + Web Manifest + SVG maskable icons |
+| PWA | Service Worker (shell precache + runtime JS caching) + Web Manifest + SVG icon |
 | Libraries | **None** (zero runtime dependencies, zero cookies, zero network calls) |
 
 ---
@@ -39,8 +39,8 @@ pnpm preview        # → http://localhost:4173
 - Pulses gently on initial load to set auditory expectations.
 - Fades out smoothly on the very first user interaction without blocking touches.
 
-### 2. Offline PWA & Service Worker
-- Pre-caches the app shell (`/`, `/index.html`, `/manifest.webmanifest`, `/icon.svg`) so Ripple works completely offline.
+### 2. PWA & Service Worker
+- Pre-caches static shell entries (`/`, `/index.html`, `/manifest.webmanifest`, `/icon.svg`) in `sw.js` and caches hashed Vite JS bundles (`/assets/*.js`) at runtime upon first fetch; offline launch requires at least one prior online load after the service worker activates so the JS bundle is cached.
 - Installable on mobile home screens (iOS Safari "Add to Home Screen" & Android Chrome PWA install prompt).
 
 ### 3. Magnetic Timing & Lookahead Scheduler
@@ -56,10 +56,10 @@ pnpm preview        # → http://localhost:4173
 - **Pond Idling**: After 20 seconds of inactivity, subtle quiet ripples appear automatically at gentle intervals so the pond never feels static.
 - **Drifting Fireflies**: Bioluminescent fireflies drift in smooth organic paths across the dark water with breathing luminescence.
 
-### 6. Safety & Reduced Motion
-- **Flash Protection**: Strict WCAG compliance ensures the screen **never flashes more than 3 times per second** by clamping instantaneous luminance spikes.
+### 6. Safety, Reduced Motion & Pooling
+- **Spawn Rate Softening**: Limits bright un-ramped ring spawns to 3 per second; any additional rings spawned within the 1-second window use a 200 ms soft fade-in ramp (note: this does not measure full-screen luminance or flash area per WCAG 2.3.1).
 - **Reduced Motion Mode**: Automatically respects the OS `prefers-reduced-motion` setting (and includes a manual toggle in the HUD). In Reduced Motion mode, rings expand slower, stay smaller, fade in with a soft ramp, and avoid flashes.
-- **Adaptive Performance**: If frame time stays above 20 ms for 2 seconds (dropping below 50 FPS), Ripple automatically switches to an Eco detail mode (reducing glow passes and firefly density).
+- **Adaptive Performance**: If frame time stays above 20 ms for 2 seconds (dropping below 50 FPS), Ripple automatically switches to an Eco detail mode (reducing glow passes and firefly density). Ring and particle pools reuse pre-allocated slots, though minor per-frame allocations (such as active ring lists and colour strings) still occur in the Canvas 2D loop.
 
 ### 7. "Feel Test" Mode (`?test=1`)
 Designed specifically for 10-person observational user studies:
@@ -91,7 +91,7 @@ Designed specifically for 10-person observational user studies:
 - Exportable as CSV via `window.downloadAnalyticsCSV()`.
 
 ### 10. Centralized Configuration (`config.ts`)
-All numbers and parameters are grouped inside [`src/config.ts`](file:///C:/Users/OM%20BAJARE/.gemini/antigravity/scratch/ripple/src/config.ts) for easy tuning.
+All numbers and parameters are grouped inside [`src/config.ts`](src/config.ts) for easy tuning.
 
 ---
 
