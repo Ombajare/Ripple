@@ -16,6 +16,7 @@
 import { CONFIG } from "./config.js";
 import { playInterferenceReward, getFrequencyForX } from "./audio.js";
 import { computeRingAlpha, easeOutQuart } from "./logic/ring.js";
+import { getEffectiveDpr } from "./logic/coordinates.js";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -308,12 +309,53 @@ function initFireflies(): void {
 
 // ─── Internal Rendering & Simulation ──────────────────────────────────────────
 
+function getDpr(): number {
+  return getEffectiveDpr(
+    window.devicePixelRatio || 1,
+    isLowDetailMode,
+    CONFIG.renderer.maxDpr,
+    CONFIG.performance.ecoMaxDpr,
+    CONFIG.renderer.dprCapEnabled,
+  );
+}
+
 function resizeCanvas(): void {
   if (!_canvas || !_ctx) return;
-  const dpr = window.devicePixelRatio || 1;
-  _canvas.width = Math.floor(_canvas.clientWidth * dpr);
-  _canvas.height = Math.floor(_canvas.clientHeight * dpr);
+  const dpr = getDpr();
+  const prevW = _canvas.width;
+  const prevH = _canvas.height;
+  const newW = Math.floor(_canvas.clientWidth * dpr);
+  const newH = Math.floor(_canvas.clientHeight * dpr);
+  if (newW === prevW && newH === prevH) return;
+
+  _canvas.width = newW;
+  _canvas.height = newH;
   _ctx.fillStyle = `rgba(0,0,0,${CONFIG.renderer.fadeAlpha})`;
+
+  if (prevW > 0 && prevH > 0) {
+    const sx = newW / prevW;
+    const sy = newH / prevH;
+    const sr = Math.min(sx, sy);
+    for (let i = 0; i < rings.length; i++) {
+      const r = rings[i]!;
+      if (!r.alive) continue;
+      r.x *= sx;
+      r.y *= sy;
+      r.maxRadius *= sr;
+      r.radius *= sr;
+    }
+    for (let i = 0; i < shimmers.length; i++) {
+      const s = shimmers[i]!;
+      if (!s.alive) continue;
+      s.x *= sx;
+      s.y *= sy;
+    }
+    for (let i = 0; i < fireflies.length; i++) {
+      const f = fireflies[i]!;
+      f.x *= sx;
+      f.y *= sy;
+    }
+  }
 }
 
 function acquireRing(): Ring {
@@ -332,7 +374,6 @@ function acquireRing(): Ring {
 function render(now: number): void {
   if (!_canvas || !_ctx) return;
   const ctx = _ctx;
-  const dpr = window.devicePixelRatio || 1;
 
   // ── Delta time & adaptive performance monitoring ──────────────────────────
   if (_lastTime === 0) _lastTime = now;
@@ -341,6 +382,7 @@ function render(now: number): void {
 
   smoothedFrameTime = smoothedFrameTime * 0.9 + dtMs * 0.1;
 
+  const prevEcoMode = isLowDetailMode;
   if (dtMs > CONFIG.performance.frameTimeThresholdMs) {
     slowFrameDurationMs += dtMs;
     if (slowFrameDurationMs >= CONFIG.performance.slowDurationThresholdMs) {
@@ -352,6 +394,11 @@ function render(now: number): void {
       isLowDetailMode = false;
     }
   }
+  if (isLowDetailMode !== prevEcoMode) {
+    resizeCanvas();
+  }
+
+  const dpr = getDpr();
 
   // ── Idle automatic ripple check ───────────────────────────────────────────
   const idleElapsed = now - lastUserInputTimeMs;

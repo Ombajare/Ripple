@@ -12,6 +12,7 @@
 
 import {
   mapClientToCanvas,
+  getCanvasScale,
   computePointerSpeed,
   type PointerSample,
 } from "./logic/coordinates.js";
@@ -66,7 +67,10 @@ export function attachInput(
 
   function toCssPx(e: PointerEvent): { x: number; y: number } {
     const rect = canvas.getBoundingClientRect();
-    return mapClientToCanvas(e.clientX, e.clientY, rect.left, rect.top, dpr());
+    const fallback = dpr();
+    const scaleX = getCanvasScale(canvas.width, rect.width, fallback);
+    const scaleY = getCanvasScale(canvas.height, rect.height, fallback);
+    return mapClientToCanvas(e.clientX, e.clientY, rect.left, rect.top, scaleX, scaleY);
   }
 
   function handlePointerDown(e: PointerEvent): void {

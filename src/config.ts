@@ -103,6 +103,8 @@ export const CONFIG = {
     lowDetailGlowLayers: 1,
     /** Reduced fireflies count in low detail mode. */
     lowDetailFireflyCount: 6,
+    /** Maximum devicePixelRatio while eco / low-detail mode is active. */
+    ecoMaxDpr: 1.5,
   },
 
   // ─── Audio Synthesis Engine ───────────────────────────────────────────────
@@ -136,6 +138,8 @@ export const CONFIG = {
     lineWidthPx: 1.5,
     fadeAlpha: 0.04,
     standardGlowLayers: 3,
+    dprCapEnabled: true,
+    maxDpr: 2,
   },
 } as const;
 

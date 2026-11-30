@@ -13,6 +13,8 @@ describe("R0 characterization — touch pointerdown input", () => {
 
   it("reports speed 0 on touch pointerdown", () => {
     const canvas = document.createElement("canvas");
+    canvas.width = 400;
+    canvas.height = 800;
     canvas.getBoundingClientRect = () =>
       ({ left: 0, top: 0, width: 400, height: 800, right: 400, bottom: 800, x: 0, y: 0, toJSON: () => {} }) as DOMRect;
     if (!canvas.setPointerCapture) {
