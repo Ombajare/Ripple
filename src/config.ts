@@ -138,6 +138,12 @@ export const CONFIG = {
     volumeMax: 1.0,
     irDurationS: 2.8,
     irDecay: 2.3,
+    /** Shorter reverb IR duration (s) used only while eco mode is active. */
+    ecoIrDurationS: 1.0,
+    /** Defer reverb IR generation off the first-tap / first-frame critical path. */
+    deferredIrEnabled: true,
+    /** Use 5-node voice graph (PeriodicWave + folded dry gain). */
+    fiveNodeVoiceEnabled: true,
     /** Use navigator.audioSession.type = 'playback' on iOS Safari where supported. */
     useAudioSessionPlayback: true,
   },

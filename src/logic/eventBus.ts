@@ -18,6 +18,7 @@ export interface RingsCrossedEvent {
 export interface RippleEvents {
   ringBorn: RingBornEvent;
   ringsCrossed: RingsCrossedEvent;
+  ecoChanged: { isLowDetail: boolean };
 }
 
 type Handler<T> = (payload: T) => void;

@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ripple F4 — Legacy vs 5-Node + Recurrence IR Comparison</title>
+    <style>
+      body { font-family: system-ui, sans-serif; background: #0d1117; color: #e6edf3; padding: 24px; max-width: 680px; margin: 0 auto; }
+      button { padding: 12px 18px; border-radius: 8px; border: 1px solid #30363d; background: #161b22; color: #f0f6fc; cursor: pointer; margin-right: 10px; font-size: 14px; }
+      button:hover { border-color: #7dd3fc; }
+      pre { background: #161b22; padding: 14px; border-radius: 8px; overflow-x: auto; font-size: 13px; line-height: 1.5; }
+    </style>
+  </head>
+  <body>
+    <h1>F4 Dev Comparison: Legacy 8-Node vs 5-Node + Recurrence IR</h1>
+    <p>Dev-only A/B comparison on a 5-note Major Pentatonic reference phrase.</p>
+    <div>
+      <button id="btn-legacy">Play Legacy (8-node + Math.pow IR)</button>
+      <button id="btn-opt">Play Optimized (5-node + Recurrence IR)</button>
+    </div>
+    <pre id="out">Click a button to run A/B phrase &amp; measure IR build time.</pre>
+    <script type="module">
+      import { fillReverbChannelRecurrence, buildScaledTriangleWaveCoeffs } from "/src/logic/reverbIr.ts";
+      import { CONFIG } from "/src/config.ts";
+
+      const out = document.getElementById("out");
+      const phrase = [261.63, 293.66, 329.63, 392.0, 440.0];
+
+      async function playPhrase(optimized) {
+        const ctx = new AudioContext();
+        const t0 = performance.now();
+        const len = Math.floor(ctx.sampleRate * CONFIG.audio.irDurationS);
+        const irBuf = ctx.createBuffer(2, len, ctx.sampleRate);
+        for (let ch = 0; ch < 2; ch++) {
+          const data = irBuf.getChannelData(ch);
+          if (optimized) {
+            fillReverbChannelRecurrence(data, CONFIG.audio.irDecay);
+          } else {
+            for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, CONFIG.audio.irDecay);
+          }
+        }
+        const irMs = (performance.now() - t0).toFixed(2);
+        const conv = ctx.createConvolver();
+        conv.buffer = irBuf;
+        const master = ctx.createGain();
+        master.gain.value = CONFIG.audio.masterGainDefault;
+        conv.connect(master);
+        master.connect(ctx.destination);
+
+        let triWave = null;
+        if (optimized) {
+          const { real, imag } = buildScaledTriangleWaveCoeffs(CONFIG.audio.osc2TriangleAtten);
+          triWave = ctx.createPeriodicWave(real, imag);
+        }
+
+        const base = ctx.currentTime + 0.05;
+        phrase.forEach((freq, idx) => {
+          const start = base + idx * 0.35;
+          const osc1 = ctx.createOscillator();
+          osc1.type = "sine";
+          osc1.frequency.value = freq;
+          const osc2 = ctx.createOscillator();
+          osc2.frequency.value = freq;
+          const env = ctx.createGain();
+          const lp = ctx.createBiquadFilter();
+          lp.type = "lowpass";
+          lp.frequency.value = 2400;
+          const send = ctx.createGain();
+          const wet = 0.35;
+          const dry = Math.max(0.05, 1 - wet * 0.65);
+
+          if (optimized) {
+            osc2.setPeriodicWave(triWave);
+            osc1.connect(env);
+            osc2.connect(env);
+            env.gain.setValueAtTime(0.0001, start);
+            env.gain.linearRampToValueAtTime(CONFIG.audio.peakGain * 0.75 * dry, start + CONFIG.audio.attackS);
+            env.gain.exponentialRampToValueAtTime(0.0001, start + CONFIG.audio.attackS + CONFIG.audio.releaseS);
+            send.gain.value = wet / dry;
+            env.connect(lp);
+            lp.connect(master);
+            lp.connect(send);
+            send.connect(conv);
+          } else {
+            osc2.type = "triangle";
+            const atten = ctx.createGain();
+            atten.gain.value = CONFIG.audio.osc2TriangleAtten;
+            const mix = ctx.createGain();
+            const dryG = ctx.createGain();
+            dryG.gain.value = dry;
+            send.gain.value = wet;
+            osc1.connect(mix);
+            osc2.connect(atten);
+            atten.connect(mix);
+            mix.connect(env);
+            env.gain.setValueAtTime(0.0001, start);
+            env.gain.linearRampToValueAtTime(CONFIG.audio.peakGain * 0.75, start + CONFIG.audio.attackS);
+            env.gain.exponentialRampToValueAtTime(0.0001, start + CONFIG.audio.attackS + CONFIG.audio.releaseS);
+            env.connect(lp);
+            lp.connect(dryG);
+            lp.connect(send);
+            dryG.connect(master);
+            send.connect(conv);
+          }
+          osc1.start(start);
+          osc2.start(start);
+          osc1.stop(start + 2.1);
+          osc2.stop(start + 2.1);
+        });
+        out.textContent = `${optimized ? "Optimized (5-node + recurrence)" : "Legacy (8-node + Math.pow)"} IR build: ${irMs} ms`;
+      }
+
+      document.getElementById("btn-legacy").addEventListener("click", () => playPhrase(false));
+      document.getElementById("btn-opt").addEventListener("click", () => playPhrase(true));
+    </script>
+  </body>
+</html>
