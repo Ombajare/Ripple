@@ -4,7 +4,7 @@ import zlib from "node:zlib";
 
 const PRE_FIX_BASELINE_GZIP_BYTES = 12141; // dist/assets/index-D58VVQ0l.js at pre-fix-baseline
 const R1_EXIT_GZIP_BYTES = 12765;          // release/r1 exit
-const TASK_BASELINE_GZIP_BYTES = 15721;    // prior task (F5) exit
+const TASK_BASELINE_GZIP_BYTES = 16097;    // prior task (B1) exit
 const MAX_TASK_GROWTH_BYTES = 1024;        // Rule 4: flag growth > 1 KB gzipped per task
 const BUDGET_BYTES = TASK_BASELINE_GZIP_BYTES + MAX_TASK_GROWTH_BYTES;
 

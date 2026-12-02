@@ -213,10 +213,10 @@ function createDebugDOM(): void {
   // Style cleanly with monospace dark glassmorphism
   Object.assign(panel.style, {
     position: "fixed",
-    top: "14px",
-    left: "14px",
+    top: "calc(14px + env(safe-area-inset-top, 0px))",
+    left: "calc(14px + env(safe-area-inset-left, 0px))",
     width: "320px",
-    maxWidth: "calc(100vw - 28px)",
+    maxWidth: "calc(100vw - 28px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))",
     background: "rgba(10, 10, 14, 0.88)",
     backdropFilter: "blur(12px)",
     WebkitBackdropFilter: "blur(12px)",
