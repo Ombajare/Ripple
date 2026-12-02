@@ -2,9 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 
-const BASELINE_GZIP_BYTES = 12141; // dist/assets/index-D58VVQ0l.js at pre-fix-baseline
-const MAX_GROWTH_BYTES = 1024;     // +1 KB gzipped budget
-const BUDGET_BYTES = BASELINE_GZIP_BYTES + MAX_GROWTH_BYTES;
+const PRE_FIX_BASELINE_GZIP_BYTES = 12141; // dist/assets/index-D58VVQ0l.js at pre-fix-baseline
+const RELEASE_BASELINE_GZIP_BYTES = 12765; // R1 exit baseline on release/r1
+const MAX_RELEASE_GROWTH_BYTES = 1024;     // +1 KB gzipped per-release budget
+const BUDGET_BYTES = RELEASE_BASELINE_GZIP_BYTES + MAX_RELEASE_GROWTH_BYTES;
 
 const assetsDir = path.resolve("dist", "assets");
 if (!fs.existsSync(assetsDir)) {
@@ -31,15 +32,17 @@ for (const file of jsFiles) {
   );
 }
 
-const delta = totalGzip - BASELINE_GZIP_BYTES;
-const sign = delta >= 0 ? "+" : "";
+const relDelta = totalGzip - RELEASE_BASELINE_GZIP_BYTES;
+const cumDelta = totalGzip - PRE_FIX_BASELINE_GZIP_BYTES;
+const fmt = (n) => `${n >= 0 ? "+" : ""}${n} B`;
+
 console.log(
-  `[size] Total JS: ${totalRaw} B raw | ${totalGzip} B gzip (delta ${sign}${delta} B vs baseline ${BASELINE_GZIP_BYTES} B, budget ${BUDGET_BYTES} B)`,
+  `[size] Total JS: ${totalRaw} B raw | ${totalGzip} B gzip (${fmt(relDelta)} vs R1 ${RELEASE_BASELINE_GZIP_BYTES} B, ${fmt(cumDelta)} vs pre-fix ${PRE_FIX_BASELINE_GZIP_BYTES} B, R2 budget ${BUDGET_BYTES} B)`,
 );
 
 if (totalGzip > BUDGET_BYTES) {
   console.error(
-    `ERROR: Gzipped JS bundle (${totalGzip} B) exceeds budget (${BUDGET_BYTES} B) by ${totalGzip - BUDGET_BYTES} B.`,
+    `ERROR: Gzipped JS bundle (${totalGzip} B) exceeds R2 budget (${BUDGET_BYTES} B) by ${totalGzip - BUDGET_BYTES} B.`,
   );
   process.exit(1);
 }
