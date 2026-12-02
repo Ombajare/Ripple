@@ -114,27 +114,33 @@
       }
 
       .hud-btn {
-        background: rgba(18, 18, 22, 0.72);
+        background: rgba(18, 18, 22, 0.85);
         backdrop-filter: blur(8px);
         -webkit-backdrop-filter: blur(8px);
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        color: #e2e8f0;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        color: #f1f5f9;
         min-height: 44px;
         min-width: 44px;
         padding: 8px 14px;
         border-radius: 9999px;
-        font-size: 13px;
+        font-size: 14px;
         font-weight: 500;
         letter-spacing: 0.02em;
         cursor: pointer;
         touch-action: manipulation;
-        outline: none;
         transition: opacity 0.25s ease, background 0.18s ease, border-color 0.18s ease, transform 0.18s ease;
         display: inline-flex;
         align-items: center;
         justify-content: center;
         gap: 6px;
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+      }
+
+      button:focus-visible,
+      input:focus-visible,
+      textarea:focus-visible {
+        outline: 2px solid #7dd3fc !important;
+        outline-offset: 2px;
       }
 
       .hud-btn.faded {
@@ -144,8 +150,8 @@
       .hud-btn:hover,
       .hud-btn:focus-visible {
         opacity: 1;
-        background: rgba(30, 30, 38, 0.9);
-        border-color: rgba(255, 255, 255, 0.3);
+        background: rgba(30, 30, 38, 0.94);
+        border-color: rgba(255, 255, 255, 0.35);
         color: #fff;
         transform: translateY(-1px);
       }
@@ -155,19 +161,19 @@
       }
 
       .hud-btn.warning {
-        border-color: rgba(255, 180, 80, 0.55);
+        border-color: rgba(255, 180, 80, 0.65);
         color: #ffd28a;
       }
 
       .hud-badge {
-        background: rgba(12, 12, 14, 0.65);
+        background: rgba(12, 12, 16, 0.85);
         backdrop-filter: blur(6px);
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        color: rgba(255, 255, 255, 0.75);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        color: #e2e8f0;
         min-height: 44px;
         padding: 8px 12px;
         border-radius: 9999px;
-        font-size: 12px;
+        font-size: 14px;
         display: inline-flex;
         align-items: center;
         gap: 6px;
@@ -214,7 +220,7 @@
       }
 
       .setting-label {
-        font-size: 12px;
+        font-size: 14px;
         font-weight: 600;
         color: #cbd5e1;
       }
@@ -222,22 +228,23 @@
       .volume-row {
         display: flex;
         align-items: center;
-        gap: 10px;
+        gap: 8px;
         min-height: 44px;
       }
 
       #slider-volume {
         flex: 1;
+        min-width: 90px;
         min-height: 44px;
         accent-color: #7dd3fc;
         cursor: pointer;
       }
 
       .volume-value {
-        min-width: 40px;
+        min-width: 44px;
         text-align: right;
-        font-size: 13px;
-        color: #e2e8f0;
+        font-size: 14px;
+        color: #f1f5f9;
       }
 
       .choice-row {
@@ -251,24 +258,28 @@
         min-width: 44px;
         padding: 8px 12px;
         border-radius: 10px;
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        background: rgba(255, 255, 255, 0.06);
-        color: #e2e8f0;
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        background: rgba(255, 255, 255, 0.08);
+        color: #f1f5f9;
         cursor: pointer;
-        font-size: 13px;
+        font-size: 14px;
         touch-action: manipulation;
       }
 
       .choice-btn.selected {
-        background: rgba(125, 211, 252, 0.18);
+        background: rgba(125, 211, 252, 0.22);
         border-color: #7dd3fc;
-        color: #f8fafc;
+        color: #ffffff;
         font-weight: 600;
       }
     </style>
   </head>
   <body>
-    <canvas id="canvas"></canvas>
+    <canvas
+      id="canvas"
+      role="application"
+      aria-label="Ripple generative audio canvas. Tap or drag anywhere to create ripples and notes."
+    ></canvas>
 
     <!-- First-run screen sound notice -->
     <div id="first-run-notice">
@@ -278,30 +289,31 @@
     <!-- Settings & Status HUD -->
     <div id="hud">
       <div id="hud-bar">
-        <button id="badge-sound-off" class="hud-btn warning" style="display: none;" title="Sound is paused or interrupted — tap to resume">
+        <button id="badge-sound-off" class="hud-btn warning" style="display: none;" aria-label="Sound is paused or interrupted. Tap to resume." title="Sound is paused or interrupted — tap to resume">
           <span aria-hidden="true">🔇</span><span>Sound off</span>
         </button>
 
-        <div id="badge-perf" class="hud-badge" style="display: none;" title="Adaptive performance engine">
+        <div id="badge-perf" class="hud-badge" style="display: none;" aria-label="Performance status" title="Adaptive performance engine">
           <span id="indicator-perf" class="hud-indicator"></span>
           <span id="label-perf">60 fps</span>
         </div>
 
-        <button id="btn-debug" class="hud-btn" style="display: none;" title="Toggle debug telemetry panel (?debug=1)">
+        <button id="btn-debug" class="hud-btn" style="display: none;" aria-label="Toggle telemetry debug panel" title="Toggle debug telemetry panel (?debug=1)">
           <span aria-hidden="true">🛠️</span>
         </button>
 
-        <button id="btn-settings" class="hud-btn" title="Sound & motion settings">
+        <button id="btn-settings" class="hud-btn" aria-label="Sound and motion settings" aria-expanded="false" aria-controls="settings-popover" title="Sound & motion settings">
           <span aria-hidden="true">⚙️</span><span>Settings</span>
         </button>
       </div>
 
-      <div id="settings-popover" class="settings-popover" hidden>
+      <div id="settings-popover" class="settings-popover" role="region" aria-label="Sound and motion settings" hidden>
         <div class="setting-group">
-          <div class="setting-label">Volume</div>
+          <label for="slider-volume" class="setting-label">Volume</label>
           <div class="volume-row">
-            <input id="slider-volume" type="range" min="0" max="100" step="1" value="80" />
+            <input id="slider-volume" type="range" min="0" max="100" step="1" value="80" aria-label="Master volume" />
             <span id="label-volume" class="volume-value">80%</span>
+            <button id="btn-mute" type="button" class="choice-btn" aria-label="Mute sound" aria-pressed="false">Mute</button>
           </div>
         </div>
 

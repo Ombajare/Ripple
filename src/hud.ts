@@ -21,7 +21,7 @@ import {
   MotionPreference,
   setMotionPreference,
 } from "./renderer";
-import { saveSettings } from "./settings";
+import { getSettings, saveSettings } from "./settings";
 
 export function setupHUD(): () => void {
   const hud = document.getElementById("hud");
@@ -36,6 +36,7 @@ export function setupHUD(): () => void {
   const badgePerf = document.getElementById("badge-perf");
   const sliderVolume = document.getElementById("slider-volume") as HTMLInputElement | null;
   const labelVolume = document.getElementById("label-volume");
+  const btnMute = document.getElementById("btn-mute") as HTMLButtonElement | null;
 
   const stopProp = (e: Event) => e.stopPropagation();
   hud.addEventListener("pointerdown", stopProp);
@@ -85,24 +86,38 @@ export function setupHUD(): () => void {
     hud.querySelectorAll<HTMLButtonElement>("[data-scale]").forEach((btn) => {
       const selected = btn.dataset.scale === activeScale;
       btn.classList.toggle("selected", selected);
+      btn.setAttribute("aria-pressed", String(selected));
     });
 
     const rhythmOn = isMagneticTimingEnabled();
     hud.querySelectorAll<HTMLButtonElement>("[data-rhythm]").forEach((btn) => {
       const selected = (btn.dataset.rhythm === "on") === rhythmOn;
       btn.classList.toggle("selected", selected);
+      btn.setAttribute("aria-pressed", String(selected));
     });
 
     const motion = getMotionPreference();
     hud.querySelectorAll<HTMLButtonElement>("[data-motion]").forEach((btn) => {
       const selected = btn.dataset.motion === motion;
       btn.classList.toggle("selected", selected);
+      btn.setAttribute("aria-pressed", String(selected));
     });
 
+    const saved = getSettings();
+    const isMuted = saved.muted;
+    const displayVol = isMuted ? 0 : getMasterVolume();
+    const pct = Math.round(displayVol * 100);
     if (sliderVolume) {
-      const pct = Math.round(getMasterVolume() * 100);
       sliderVolume.value = String(pct);
-      if (labelVolume) labelVolume.textContent = `${pct}%`;
+    }
+    if (labelVolume) {
+      labelVolume.textContent = isMuted ? "Muted" : `${pct}%`;
+    }
+    if (btnMute) {
+      btnMute.classList.toggle("selected", isMuted);
+      btnMute.setAttribute("aria-pressed", String(isMuted));
+      btnMute.setAttribute("aria-label", isMuted ? "Unmute sound" : "Mute sound");
+      btnMute.textContent = isMuted ? "Unmute" : "Mute";
     }
   };
 
@@ -122,8 +137,22 @@ export function setupHUD(): () => void {
   sliderVolume?.addEventListener("input", () => {
     const pct = Math.max(0, Math.min(100, Number(sliderVolume.value)));
     const applied = setMasterVolume(pct / 100);
-    saveSettings({ masterVolume: applied });
-    if (labelVolume) labelVolume.textContent = `${Math.round(applied * 100)}%`;
+    saveSettings({ masterVolume: applied, muted: applied === 0 });
+    syncChoices();
+  });
+
+  btnMute?.addEventListener("click", () => {
+    const saved = getSettings();
+    const nextMuted = !saved.muted;
+    if (nextMuted) {
+      setMasterVolume(0);
+      saveSettings({ muted: true });
+    } else {
+      const restore = saved.masterVolume > 0 ? saved.masterVolume : CONFIG.audio.masterGainDefault;
+      setMasterVolume(restore);
+      saveSettings({ muted: false, masterVolume: restore });
+    }
+    syncChoices();
   });
 
   hud.querySelectorAll<HTMLButtonElement>("[data-scale]").forEach((btn) => {

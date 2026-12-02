@@ -59,7 +59,7 @@ function main(): void {
   setScale(settings.scaleId);
   setMagneticTiming(settings.magneticTiming);
   setMotionPreference(settings.motionPreference);
-  setMasterVolume(settings.masterVolume);
+  setMasterVolume(settings.muted ? 0 : settings.masterVolume);
 
   const badgeSoundOff = document.getElementById("badge-sound-off");
   const cleanupAudio = initAudio((isSoundOffVisible: boolean) => {
