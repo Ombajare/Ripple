@@ -1,0 +1,199 @@
+import {
+  getActiveScaleId,
+  getMasterVolume,
+  isMagneticTimingEnabled,
+  setMagneticTiming,
+  setMasterVolume,
+  setScale,
+} from "./audio";
+import { CONFIG } from "./config";
+import { toggleDebugPanel } from "./debug";
+import {
+  closePopover,
+  createHudState,
+  fadeHudIfIdle,
+  togglePopover,
+  wakeHud,
+} from "./logic/hudState";
+import {
+  getMotionPreference,
+  getPerformanceState,
+  MotionPreference,
+  setMotionPreference,
+} from "./renderer";
+import { saveSettings } from "./settings";
+
+export function setupHUD(): () => void {
+  const hud = document.getElementById("hud");
+  if (!hud) return () => {};
+
+  let state = createHudState(window.location.search);
+  let fadeTimer: number | null = null;
+
+  const btnSettings = document.getElementById("btn-settings");
+  const popover = document.getElementById("settings-popover");
+  const btnDebug = document.getElementById("btn-debug");
+  const badgePerf = document.getElementById("badge-perf");
+  const sliderVolume = document.getElementById("slider-volume") as HTMLInputElement | null;
+  const labelVolume = document.getElementById("label-volume");
+
+  const stopProp = (e: Event) => e.stopPropagation();
+  hud.addEventListener("pointerdown", stopProp);
+  hud.addEventListener("pointerup", stopProp);
+  hud.addEventListener("click", stopProp);
+
+  const syncHudChrome = () => {
+    if (btnSettings) {
+      btnSettings.classList.toggle("faded", state.faded && !state.popoverOpen);
+      btnSettings.setAttribute("aria-expanded", String(state.popoverOpen));
+    }
+    if (popover) {
+      popover.hidden = !state.popoverOpen;
+    }
+    if (btnDebug) {
+      btnDebug.style.display = state.debugVisible ? "inline-flex" : "none";
+    }
+    if (badgePerf) {
+      badgePerf.style.display = state.debugVisible ? "inline-flex" : "none";
+    }
+  };
+
+  const clearFadeTimer = () => {
+    if (fadeTimer !== null) {
+      window.clearTimeout(fadeTimer);
+      fadeTimer = null;
+    }
+  };
+
+  const armFadeTimer = () => {
+    clearFadeTimer();
+    if (!CONFIG.hud.autoFadeEnabled || state.popoverOpen) return;
+    fadeTimer = window.setTimeout(() => {
+      state = fadeHudIfIdle(state);
+      syncHudChrome();
+    }, CONFIG.hud.fadeDelayMs);
+  };
+
+  const wakeAndRearm = () => {
+    state = wakeHud(state);
+    syncHudChrome();
+    armFadeTimer();
+  };
+
+  const syncChoices = () => {
+    const activeScale = getActiveScaleId();
+    hud.querySelectorAll<HTMLButtonElement>("[data-scale]").forEach((btn) => {
+      const selected = btn.dataset.scale === activeScale;
+      btn.classList.toggle("selected", selected);
+    });
+
+    const rhythmOn = isMagneticTimingEnabled();
+    hud.querySelectorAll<HTMLButtonElement>("[data-rhythm]").forEach((btn) => {
+      const selected = (btn.dataset.rhythm === "on") === rhythmOn;
+      btn.classList.toggle("selected", selected);
+    });
+
+    const motion = getMotionPreference();
+    hud.querySelectorAll<HTMLButtonElement>("[data-motion]").forEach((btn) => {
+      const selected = btn.dataset.motion === motion;
+      btn.classList.toggle("selected", selected);
+    });
+
+    if (sliderVolume) {
+      const pct = Math.round(getMasterVolume() * 100);
+      sliderVolume.value = String(pct);
+      if (labelVolume) labelVolume.textContent = `${pct}%`;
+    }
+  };
+
+  btnSettings?.addEventListener("click", () => {
+    state = togglePopover(state);
+    if (state.popoverOpen) {
+      clearFadeTimer();
+    } else {
+      armFadeTimer();
+    }
+    syncHudChrome();
+  });
+
+  btnSettings?.addEventListener("pointerenter", wakeAndRearm);
+  btnSettings?.addEventListener("focus", wakeAndRearm);
+
+  sliderVolume?.addEventListener("input", () => {
+    const pct = Math.max(0, Math.min(100, Number(sliderVolume.value)));
+    const applied = setMasterVolume(pct / 100);
+    saveSettings({ masterVolume: applied });
+    if (labelVolume) labelVolume.textContent = `${Math.round(applied * 100)}%`;
+  });
+
+  hud.querySelectorAll<HTMLButtonElement>("[data-scale]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const scaleId = btn.dataset.scale;
+      if (!scaleId) return;
+      setScale(scaleId);
+      saveSettings({ scaleId });
+      syncChoices();
+    });
+  });
+
+  hud.querySelectorAll<HTMLButtonElement>("[data-rhythm]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const enabled = btn.dataset.rhythm === "on";
+      setMagneticTiming(enabled);
+      saveSettings({ magneticTiming: enabled });
+      syncChoices();
+    });
+  });
+
+  hud.querySelectorAll<HTMLButtonElement>("[data-motion]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.dataset.motion as MotionPreference | undefined;
+      if (!mode) return;
+      setMotionPreference(mode);
+      saveSettings({ motionPreference: mode });
+      syncChoices();
+    });
+  });
+
+  btnDebug?.addEventListener("click", () => {
+    toggleDebugPanel();
+  });
+
+  const onWindowPointerDown = (e: Event) => {
+    if (e.target instanceof Node && hud.contains(e.target)) return;
+    if (state.popoverOpen) {
+      state = closePopover(state);
+      syncHudChrome();
+    }
+    armFadeTimer();
+  };
+  window.addEventListener("pointerdown", onWindowPointerDown);
+
+  let perfInterval: number | null = null;
+  if (state.debugVisible) {
+    const indicatorPerf = document.getElementById("indicator-perf");
+    const labelPerf = document.getElementById("label-perf");
+    if (indicatorPerf && labelPerf) {
+      perfInterval = window.setInterval(() => {
+        const { isLowDetail, frameTimeMs } = getPerformanceState();
+        indicatorPerf.classList.toggle("low", isLowDetail);
+        if (isLowDetail) {
+          labelPerf.textContent = "Eco Mode";
+        } else {
+          const fps = Math.min(60, Math.round(1000 / Math.max(1, frameTimeMs)));
+          labelPerf.textContent = `${fps} fps`;
+        }
+      }, 500);
+    }
+  }
+
+  syncChoices();
+  syncHudChrome();
+  armFadeTimer();
+
+  return () => {
+    clearFadeTimer();
+    if (perfInterval !== null) window.clearInterval(perfInterval);
+    window.removeEventListener("pointerdown", onWindowPointerDown);
+  };
+}

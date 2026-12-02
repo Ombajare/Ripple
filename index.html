@@ -95,37 +95,57 @@
         top: 14px;
         right: 14px;
         display: flex;
-        flex-wrap: wrap;
+        flex-direction: column;
+        align-items: flex-end;
         gap: 8px;
         z-index: 10;
-        pointer-events: auto;
+        pointer-events: none;
+        max-width: calc(100vw - 24px);
         touch-action: manipulation;
       }
 
+      #hud-bar {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        align-items: center;
+        gap: 8px;
+        pointer-events: auto;
+      }
+
       .hud-btn {
-        background: rgba(18, 18, 22, 0.65);
+        background: rgba(18, 18, 22, 0.72);
         backdrop-filter: blur(8px);
         -webkit-backdrop-filter: blur(8px);
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        color: rgba(255, 255, 255, 0.85);
-        padding: 6px 12px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        color: #e2e8f0;
+        min-height: 44px;
+        min-width: 44px;
+        padding: 8px 14px;
         border-radius: 9999px;
-        font-size: 12px;
+        font-size: 13px;
         font-weight: 500;
         letter-spacing: 0.02em;
         cursor: pointer;
         touch-action: manipulation;
         outline: none;
-        transition: all 0.18s ease;
+        transition: opacity 0.25s ease, background 0.18s ease, border-color 0.18s ease, transform 0.18s ease;
         display: inline-flex;
         align-items: center;
-        gap: 5px;
+        justify-content: center;
+        gap: 6px;
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
       }
 
-      .hud-btn:hover {
-        background: rgba(30, 30, 38, 0.85);
-        border-color: rgba(255, 255, 255, 0.28);
+      .hud-btn.faded {
+        opacity: 0.28;
+      }
+
+      .hud-btn:hover,
+      .hud-btn:focus-visible {
+        opacity: 1;
+        background: rgba(30, 30, 38, 0.9);
+        border-color: rgba(255, 255, 255, 0.3);
         color: #fff;
         transform: translateY(-1px);
       }
@@ -134,27 +154,23 @@
         transform: translateY(0);
       }
 
-      .hud-btn.active {
-        border-color: rgba(120, 210, 255, 0.45);
-        color: #a5e3ff;
-      }
-
       .hud-btn.warning {
-        border-color: rgba(255, 180, 80, 0.45);
+        border-color: rgba(255, 180, 80, 0.55);
         color: #ffd28a;
       }
 
       .hud-badge {
-        background: rgba(12, 12, 14, 0.45);
+        background: rgba(12, 12, 14, 0.65);
         backdrop-filter: blur(6px);
-        border: 1px solid rgba(255, 255, 255, 0.07);
-        color: rgba(255, 255, 255, 0.5);
-        padding: 6px 10px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        color: rgba(255, 255, 255, 0.75);
+        min-height: 44px;
+        padding: 8px 12px;
         border-radius: 9999px;
-        font-size: 11px;
+        font-size: 12px;
         display: inline-flex;
         align-items: center;
-        gap: 5px;
+        gap: 6px;
       }
 
       .hud-indicator {
@@ -166,6 +182,88 @@
 
       .hud-indicator.low {
         background: #facc15;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      .settings-popover {
+        width: 280px;
+        max-width: calc(100vw - 24px);
+        max-height: calc(100vh - 84px);
+        overflow-y: auto;
+        background: rgba(14, 16, 22, 0.92);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 16px;
+        padding: 14px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+        pointer-events: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        color: #f1f5f9;
+      }
+
+      .setting-group {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .setting-label {
+        font-size: 12px;
+        font-weight: 600;
+        color: #cbd5e1;
+      }
+
+      .volume-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 44px;
+      }
+
+      #slider-volume {
+        flex: 1;
+        min-height: 44px;
+        accent-color: #7dd3fc;
+        cursor: pointer;
+      }
+
+      .volume-value {
+        min-width: 40px;
+        text-align: right;
+        font-size: 13px;
+        color: #e2e8f0;
+      }
+
+      .choice-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .choice-btn {
+        min-height: 44px;
+        min-width: 44px;
+        padding: 8px 12px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.06);
+        color: #e2e8f0;
+        cursor: pointer;
+        font-size: 13px;
+        touch-action: manipulation;
+      }
+
+      .choice-btn.selected {
+        background: rgba(125, 211, 252, 0.18);
+        border-color: #7dd3fc;
+        color: #f8fafc;
+        font-weight: 600;
       }
     </style>
   </head>
@@ -179,29 +277,60 @@
 
     <!-- Settings & Status HUD -->
     <div id="hud">
-      <button id="badge-sound-off" class="hud-btn warning" style="display: none;" title="Sound is paused or interrupted — tap to resume">
-        <span>🔇</span><span>Sound off</span>
-      </button>
+      <div id="hud-bar">
+        <button id="badge-sound-off" class="hud-btn warning" style="display: none;" title="Sound is paused or interrupted — tap to resume">
+          <span aria-hidden="true">🔇</span><span>Sound off</span>
+        </button>
 
-      <button id="btn-magnetic" class="hud-btn active" title="Toggle magnetic quantization on eighth-note grid">
-        <span>🧲</span><span id="label-magnetic">Grid: ON</span>
-      </button>
+        <div id="badge-perf" class="hud-badge" style="display: none;" title="Adaptive performance engine">
+          <span id="indicator-perf" class="hud-indicator"></span>
+          <span id="label-perf">60 fps</span>
+        </div>
 
-      <button id="btn-motion" class="hud-btn" title="Cycle motion mode: Auto, Reduced, or Standard">
-        <span>🌊</span><span id="label-motion">Motion: Auto</span>
-      </button>
+        <button id="btn-debug" class="hud-btn" style="display: none;" title="Toggle debug telemetry panel (?debug=1)">
+          <span aria-hidden="true">🛠️</span>
+        </button>
 
-      <button id="btn-scale" class="hud-btn" title="Cycle musical scale">
-        <span>🎵</span><span id="label-scale">Major Pentatonic</span>
-      </button>
+        <button id="btn-settings" class="hud-btn" title="Sound & motion settings">
+          <span aria-hidden="true">⚙️</span><span>Settings</span>
+        </button>
+      </div>
 
-      <button id="btn-debug" class="hud-btn" title="Toggle debug telemetry panel (or 3-finger tap / ?debug=1)">
-        <span>🛠️</span>
-      </button>
+      <div id="settings-popover" class="settings-popover" hidden>
+        <div class="setting-group">
+          <div class="setting-label">Volume</div>
+          <div class="volume-row">
+            <input id="slider-volume" type="range" min="0" max="100" step="1" value="80" />
+            <span id="label-volume" class="volume-value">80%</span>
+          </div>
+        </div>
 
-      <div id="badge-perf" class="hud-badge" title="Adaptive performance engine">
-        <span id="indicator-perf" class="hud-indicator"></span>
-        <span id="label-perf">60 fps</span>
+        <div class="setting-group">
+          <div class="setting-label">Scale</div>
+          <div id="group-scale" class="choice-row">
+            <button type="button" class="choice-btn" data-scale="major_pentatonic">Major Pentatonic</button>
+            <button type="button" class="choice-btn" data-scale="raga_bhoopali">Raga Bhoopali</button>
+            <button type="button" class="choice-btn" data-scale="hirajoshi">Japanese Hirajoshi</button>
+            <button type="button" class="choice-btn" data-scale="blues">Minor Blues</button>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-label">Rhythm assist</div>
+          <div id="group-rhythm" class="choice-row">
+            <button type="button" class="choice-btn" data-rhythm="on">On</button>
+            <button type="button" class="choice-btn" data-rhythm="off">Off</button>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-label">Gentle motion</div>
+          <div id="group-motion" class="choice-row">
+            <button type="button" class="choice-btn" data-motion="auto">Auto</button>
+            <button type="button" class="choice-btn" data-motion="reduced">Reduced</button>
+            <button type="button" class="choice-btn" data-motion="standard">Full</button>
+          </div>
+        </div>
       </div>
     </div>
 
