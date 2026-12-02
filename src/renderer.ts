@@ -14,7 +14,8 @@
  */
 
 import { CONFIG } from "./config.js";
-import { playInterferenceReward, getFrequencyForX } from "./audio.js";
+import { rippleEvents } from "./logic/eventBus.js";
+import type { RingBornEvent, RingsCrossedEvent } from "./logic/eventBus.js";
 import { computeRingAlpha, evaluateRingCrossings, easeOutQuart } from "./logic/ring.js";
 import { getEffectiveDpr } from "./logic/coordinates.js";
 import { createEcoState, stepEcoState } from "./logic/performanceState.js";
@@ -239,9 +240,6 @@ export function spawnRing(
   ring.alpha = 0;
   ring.isSoftSpawn = isSoftSpawn;
 
-  const freq = noteFreq ?? getFrequencyForX(x / _canvas.width);
-  ring.freq = freq;
-
   // Base lifetime
   let lifetime =
     CONFIG.renderer.lifetimeMinMs +
@@ -262,6 +260,19 @@ export function spawnRing(
   ring.lifetime = lifetime;
   ring.maxRadius = shortSide * radiusFactor;
   ring.hue = Math.random() * 360;
+
+  const bornEvent: RingBornEvent = {
+    id: ring.id,
+    x,
+    y,
+    xNorm: _canvas.width > 0 ? x / _canvas.width : 0.5,
+    yNorm: _canvas.height > 0 ? y / _canvas.height : 0.5,
+    freq: noteFreq ?? 0,
+    isQuiet,
+    bornAt: now,
+  };
+  rippleEvents.emit("ringBorn", bornEvent);
+  ring.freq = bornEvent.freq;
 }
 
 /**
@@ -503,13 +514,16 @@ function updateAndCrossRings(now: number): void {
   }
 
   evaluateRingCrossings(activeRings, minAlpha, (rA, rB, dist, dx, dy) => {
-    const lowerFreq = Math.min(rA.freq, rB.freq);
-    const yNorm = _canvas ? ((rA.y + rB.y) * 0.5) / _canvas.height : 0.5;
-    const soundTriggered = playInterferenceReward(lowerFreq, yNorm);
-    if (soundTriggered) {
+    const crossEvent: RingsCrossedEvent = {
+      lowerFreq: Math.min(rA.freq, rB.freq),
+      yNorm: _canvas ? ((rA.y + rB.y) * 0.5) / _canvas.height : 0.5,
+      handled: false,
+    };
+    rippleEvents.emit("ringsCrossed", crossEvent);
+    if (crossEvent.handled) {
       spawnShimmerAtIntersection(rA, rB, dist, dx, dy, now);
     }
-    return soundTriggered;
+    return crossEvent.handled;
   });
 }
 
