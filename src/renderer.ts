@@ -15,7 +15,7 @@
 
 import { CONFIG } from "./config.js";
 import { playInterferenceReward, getFrequencyForX } from "./audio.js";
-import { computeRingAlpha, easeOutQuart } from "./logic/ring.js";
+import { computeRingAlpha, evaluateRingCrossings, easeOutQuart } from "./logic/ring.js";
 import { getEffectiveDpr } from "./logic/coordinates.js";
 import { createEcoState, stepEcoState } from "./logic/performanceState.js";
 
@@ -33,6 +33,7 @@ interface Ring {
   hue: number;
   maxRadius: number;
   radius: number;
+  alpha: number;
   freq: number;
   isSoftSpawn: boolean;
   crossedWith: Set<number>;
@@ -96,6 +97,7 @@ const rings: Ring[] = Array.from({ length: CONFIG.renderer.maxRings }, (_, idx) 
   hue: 0,
   maxRadius: 0,
   radius: 0,
+  alpha: 0,
   freq: 440,
   isSoftSpawn: false,
   crossedWith: new Set<number>(),
@@ -228,6 +230,7 @@ export function spawnRing(
   ring.bornAt = now;
   ring.crossedWith.clear();
   ring.radius = 0;
+  ring.alpha = 0;
   ring.isSoftSpawn = isSoftSpawn;
 
   const freq = noteFreq ?? getFrequencyForX(x / _canvas.width);
@@ -426,8 +429,11 @@ function render(now: number): void {
 
 function updateAndCrossRings(now: number): void {
   const activeRings: Ring[] = [];
+  const reducedMotion = isReducedMotionActive();
+  const curve = CONFIG.renderer.ringFadeCurve;
+  const minAlpha = CONFIG.renderer.minVisibleAlpha;
 
-  // Update radii
+  // Update radii and visible alpha
   for (let i = 0; i < CONFIG.renderer.maxRings; i++) {
     const ring = rings[i];
     if (!ring.alive) continue;
@@ -437,48 +443,35 @@ function updateAndCrossRings(now: number): void {
 
     if (t >= 1) {
       ring.alive = false;
+      ring.alpha = 0;
       ring.crossedWith.clear();
       continue;
     }
 
     ring.radius = ring.maxRadius * easeOutQuart(t);
-    activeRings.push(ring);
-  }
+    ring.alpha = computeRingAlpha(
+      t,
+      elapsed,
+      ring.isSoftSpawn,
+      reducedMotion,
+      CONFIG.safety.reducedMotionSoftAttackMs,
+      curve,
+    );
 
-  // Detect intersections between active pairs
-  const count = activeRings.length;
-  for (let i = 0; i < count; i++) {
-    const rA = activeRings[i]!;
-    for (let j = i + 1; j < count; j++) {
-      const rB = activeRings[j]!;
-
-      // Already crossed?
-      if (rA.crossedWith.has(rB.id)) continue;
-
-      const dx = rA.x - rB.x;
-      const dy = rA.y - rB.y;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-
-      if (dist < 0.001) continue; // concentric
-
-      // Circles intersect if |rA - rB| <= dist <= rA + rB
-      if (dist <= rA.radius + rB.radius && dist >= Math.abs(rA.radius - rB.radius)) {
-        rA.crossedWith.add(rB.id);
-        rB.crossedWith.add(rA.id);
-
-        const lowerFreq = Math.min(rA.freq, rB.freq);
-        const yNorm = _canvas ? (rA.y + rB.y) * 0.5 / _canvas.height : 0.5;
-
-        // Audio trigger (rate-limited to 4/sec)
-        const soundTriggered = playInterferenceReward(lowerFreq, yNorm);
-
-        // Visual shimmer trigger
-        if (soundTriggered) {
-          spawnShimmerAtIntersection(rA, rB, dist, dx, dy, now);
-        }
-      }
+    if (ring.alpha > minAlpha) {
+      activeRings.push(ring);
     }
   }
+
+  evaluateRingCrossings(activeRings, minAlpha, (rA, rB, dist, dx, dy) => {
+    const lowerFreq = Math.min(rA.freq, rB.freq);
+    const yNorm = _canvas ? ((rA.y + rB.y) * 0.5) / _canvas.height : 0.5;
+    const soundTriggered = playInterferenceReward(lowerFreq, yNorm);
+    if (soundTriggered) {
+      spawnShimmerAtIntersection(rA, rB, dist, dx, dy, now);
+    }
+    return soundTriggered;
+  });
 }
 
 function spawnShimmerAtIntersection(
@@ -534,8 +527,7 @@ function acquireShimmer(): ShimmerParticle {
   return shimmers[Math.floor(Math.random() * shimmers.length)]!;
 }
 
-function renderRings(ctx: CanvasRenderingContext2D, now: number, dpr: number): void {
-  const reducedMotion = isReducedMotionActive();
+function renderRings(ctx: CanvasRenderingContext2D, _now: number, dpr: number): void {
   const curve = CONFIG.renderer.ringFadeCurve;
   const isV2 = curve === "v2";
   const configuredGlowLayers = isV2
@@ -550,23 +542,9 @@ function renderRings(ctx: CanvasRenderingContext2D, now: number, dpr: number): v
 
   for (let i = 0; i < CONFIG.renderer.maxRings; i++) {
     const ring = rings[i];
-    if (!ring.alive) continue;
+    if (!ring.alive || ring.alpha <= CONFIG.renderer.minVisibleAlpha) continue;
 
-    const elapsed = now - ring.bornAt;
-    const t = elapsed / ring.lifetime;
-    if (t >= 1) continue;
-
-    const alpha = computeRingAlpha(
-      t,
-      elapsed,
-      ring.isSoftSpawn,
-      reducedMotion,
-      CONFIG.safety.reducedMotionSoftAttackMs,
-      curve,
-    );
-
-    if (alpha <= 0.005) continue;
-
+    const alpha = ring.alpha;
     const baseLineWidth = CONFIG.renderer.lineWidthPx * dpr;
 
     for (let g = maxGlowLayers - 1; g >= 0; g--) {

@@ -168,6 +168,7 @@ export const CONFIG = {
     v2CoreAlphaScale: 0.65,
     v2OuterAlphaScale: 0.18,
     v2LightnessPct: 68,
+    minVisibleAlpha: 0.005,
     dprCapEnabled: true,
     maxDpr: 2,
   },
