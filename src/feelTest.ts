@@ -148,8 +148,8 @@ function createPromptButton(): void {
 
   Object.assign(btn.style, {
     position: "fixed",
-    bottom: "20px",
-    right: "20px",
+    bottom: "calc(20px + env(safe-area-inset-bottom, 0px))",
+    right: "calc(20px + env(safe-area-inset-right, 0px))",
     background: "rgba(24, 24, 32, 0.85)",
     backdropFilter: "blur(10px)",
     WebkitBackdropFilter: "blur(10px)",
@@ -207,7 +207,10 @@ export function showObservationForm(): void {
     justifyContent: "center",
     alignItems: "center",
     zIndex: "99999",
-    padding: "16px",
+    paddingTop: "calc(16px + env(safe-area-inset-top, 0px))",
+    paddingRight: "calc(16px + env(safe-area-inset-right, 0px))",
+    paddingBottom: "calc(16px + env(safe-area-inset-bottom, 0px))",
+    paddingLeft: "calc(16px + env(safe-area-inset-left, 0px))",
     boxSizing: "border-box",
     touchAction: "auto",
     userSelect: "text",

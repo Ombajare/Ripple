@@ -69,6 +69,7 @@ let _ctx: CanvasRenderingContext2D | null = null;
 let _animId = 0;
 let _lastTime = 0;
 let _ringIdSeq = 0;
+let resizeTimer: number | null = null;
 
 // Reduced motion settings
 let userMotionPref: MotionPreference = "auto";
@@ -142,8 +143,13 @@ export function initRenderer(
     });
   }
 
+  if (resizeTimer !== null) {
+    window.clearTimeout(resizeTimer);
+    resizeTimer = null;
+  }
   resizeCanvas();
-  window.addEventListener("resize", resizeCanvas);
+  window.removeEventListener("resize", scheduleResize);
+  window.addEventListener("resize", scheduleResize);
   initFireflies();
 }
 
@@ -311,6 +317,16 @@ function getDpr(): number {
   );
 }
 
+function scheduleResize(): void {
+  if (resizeTimer !== null) {
+    window.clearTimeout(resizeTimer);
+  }
+  resizeTimer = window.setTimeout(() => {
+    resizeTimer = null;
+    resizeCanvas();
+  }, CONFIG.renderer.resizeDebounceMs);
+}
+
 function resizeCanvas(): void {
   if (!_canvas || !_ctx) return;
   const dpr = getDpr();
@@ -320,8 +336,31 @@ function resizeCanvas(): void {
   const newH = Math.floor(_canvas.clientHeight * dpr);
   if (newW === prevW && newH === prevH) return;
 
+  let snapshot: HTMLCanvasElement | null = null;
+  if (prevW > 0 && prevH > 0 && typeof document !== "undefined") {
+    try {
+      const snap = document.createElement("canvas");
+      snap.width = prevW;
+      snap.height = prevH;
+      const snapCtx = snap.getContext("2d");
+      if (snapCtx) {
+        snapCtx.drawImage(_canvas, 0, 0);
+        snapshot = snap;
+      }
+    } catch {
+      snapshot = null;
+    }
+  }
+
   _canvas.width = newW;
   _canvas.height = newH;
+  if (snapshot) {
+    try {
+      _ctx.drawImage(snapshot, 0, 0, newW, newH);
+    } catch {
+      // Ignore in headless mock contexts
+    }
+  }
   const fadeAlpha =
     CONFIG.renderer.ringFadeCurve === "v2"
       ? CONFIG.renderer.fadeAlphaV2

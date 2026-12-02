@@ -187,6 +187,8 @@ export const CONFIG = {
     minVisibleAlpha: 0.005,
     dprCapEnabled: true,
     maxDpr: 2,
+    /** Debounce window (ms) for window resize events so storms don't wipe the canvas. */
+    resizeDebounceMs: 150,
   },
 } as const;
 
