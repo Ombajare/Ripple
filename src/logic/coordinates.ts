@@ -60,3 +60,18 @@ export function computePointerSpeed(
   const dt = last.t - first.t;
   return dt > 0 ? Math.sqrt(dx * dx + dy * dy) / dt : 0;
 }
+
+/**
+ * Computes pointer velocity in px/s and normalizes by the screen short side,
+ * returning dimensionless screen-short-sides per second.
+ */
+export function computeNormalizedDragVelocity(
+  samples: readonly PointerSample[] | undefined,
+  nowMs: number,
+  windowMs: number,
+  screenShortSidePx: number,
+): number {
+  const pxPerMs = computePointerSpeed(samples, nowMs, windowMs);
+  if (pxPerMs <= 0 || screenShortSidePx <= 0) return 0;
+  return (pxPerMs * 1000) / screenShortSidePx;
+}

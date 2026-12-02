@@ -29,6 +29,9 @@ export interface LatencyMeasurement {
   frameTimeMs: number;
   liveRingCount: number;
   liveVoiceCount: number;
+  speedSchemaVersion: 2;
+  isDrag: boolean;
+  dragSpeedScreensPerSec: number | null;
 }
 
 const MAX_MEASUREMENTS = 100;
@@ -85,6 +88,8 @@ export function isDebugVisible(): boolean {
 export function recordTapTelemetry(
   tapTimestampMs: number,
   pingResult: PingResult | null,
+  normalizedSpeed: number | null = null,
+  isDrag = false,
 ): void {
   const now = performance.now();
   const tapToRingMs = Math.round((now - tapTimestampMs) * 100) / 100;
@@ -126,6 +131,10 @@ export function recordTapTelemetry(
     frameTimeMs: perf.frameTimeMs,
     liveRingCount: getLiveRingCount(),
     liveVoiceCount: getLiveVoiceCount(),
+    speedSchemaVersion: 2,
+    isDrag,
+    dragSpeedScreensPerSec:
+      isDrag && normalizedSpeed !== null ? Math.round(normalizedSpeed * 1000) / 1000 : null,
   };
 
   measurementBuffer.push(sample);
@@ -153,6 +162,7 @@ export function exportMeasurementsJSON(): void {
       screenHeight: window.innerHeight,
     },
     audioLatencies: getAudioLatencies(),
+    speedSchema: { version: 2, units: "screen_short_sides_per_s" },
     analyticsSummary: getCurrentSession(),
     measurements: measurementBuffer,
   };

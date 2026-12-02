@@ -112,23 +112,38 @@ export const CONFIG = {
     maxVoices: 24,
     attackS: 0.006,
     releaseS: 1.9,
-    peakGain: 0.32,
+    peakGain: 0.24,
     osc2TriangleAtten: 0.12,
     evictFadeS: 0.05,
     masterLpFreq: 15_000,
-    limiterThresholdDb: -6,
+    limiterThresholdDb: -3,
     limiterRatio: 20,
+    masterGainDefault: 0.8,
     cutoffTopHz: 7_000,
     cutoffBottomHz: 350,
     reverbWetTop: 0.06,
     reverbWetBottom: 0.8,
-    speedScale: 0.004,
-    volumeMin: 0.3,
+    /** Drag velocity (screen short-sides / sec) mapping to floor & ceiling. */
+    dragSpeedFloor: 0.15,
+    dragSpeedCeiling: 3.0,
+    /** Normalized voice volume floor (slow drag), default (tap), and ceiling (fast drag). */
+    volumeMin: 0.25,
+    volumeDefault: 0.75,
     volumeMax: 1.0,
     irDurationS: 2.8,
     irDecay: 2.3,
     /** Use navigator.audioSession.type = 'playback' on iOS Safari where supported. */
     useAudioSessionPlayback: true,
+  },
+
+  // ─── Input & Drag Dynamics ────────────────────────────────────────────────
+  input: {
+    /** Minimum interval between drag-spawned rings/notes in milliseconds. */
+    dragSpawnIntervalMs: 95,
+    /** Minimum travel distance as a fraction of screen short side to emit a drag note. */
+    dragSpawnMinDistanceRatio: 0.04,
+    /** Velocity smoothing window in milliseconds. */
+    sampleWindowMs: 80,
   },
 
   // ─── Visual Renderer ──────────────────────────────────────────────────────
