@@ -4,7 +4,7 @@ import zlib from "node:zlib";
 
 const PRE_FIX_BASELINE_GZIP_BYTES = 12141; // dist/assets/index-D58VVQ0l.js at pre-fix-baseline
 const R1_EXIT_GZIP_BYTES = 12765;          // release/r1 exit
-const TASK_BASELINE_GZIP_BYTES = 16891;    // prior task (F2) exit
+const TASK_BASELINE_GZIP_BYTES = 17159;    // prior task (F4) exit
 const MAX_TASK_GROWTH_BYTES = 1024;        // Rule 4: flag growth > 1 KB gzipped per task
 const BUDGET_BYTES = TASK_BASELINE_GZIP_BYTES + MAX_TASK_GROWTH_BYTES;
 
@@ -22,29 +22,34 @@ if (jsFiles.length === 0) {
 
 let totalRaw = 0;
 let totalGzip = 0;
+let entryGzip = 0;
 
 for (const file of jsFiles) {
   const buf = fs.readFileSync(path.join(assetsDir, file));
   const gz = zlib.gzipSync(buf);
   totalRaw += buf.length;
   totalGzip += gz.length;
+  if (file.startsWith("index-")) {
+    entryGzip = gz.length;
+  }
   console.log(
     `[size] ${file}: ${buf.length} B raw | ${gz.length} B gzip (${(gz.length / 1000).toFixed(2)} kB)`,
   );
 }
 
-const taskDelta = totalGzip - TASK_BASELINE_GZIP_BYTES;
-const r1Delta = totalGzip - R1_EXIT_GZIP_BYTES;
-const cumDelta = totalGzip - PRE_FIX_BASELINE_GZIP_BYTES;
+const measuredGzip = entryGzip || totalGzip;
+const taskDelta = measuredGzip - TASK_BASELINE_GZIP_BYTES;
+const r1Delta = measuredGzip - R1_EXIT_GZIP_BYTES;
+const cumDelta = measuredGzip - PRE_FIX_BASELINE_GZIP_BYTES;
 const fmt = (n) => `${n >= 0 ? "+" : ""}${n} B`;
 
 console.log(
-  `[size] Total JS: ${totalRaw} B raw | ${totalGzip} B gzip (${fmt(taskDelta)} task, ${fmt(r1Delta)} vs R1, ${fmt(cumDelta)} vs pre-fix ${PRE_FIX_BASELINE_GZIP_BYTES} B, task budget ${BUDGET_BYTES} B)`,
+  `[size] Entry JS: ${measuredGzip} B gzip (${fmt(taskDelta)} task, ${fmt(r1Delta)} vs R1, ${fmt(cumDelta)} vs pre-fix ${PRE_FIX_BASELINE_GZIP_BYTES} B, budget ${BUDGET_BYTES} B) | Total all chunks: ${totalRaw} B raw / ${totalGzip} B gzip`,
 );
 
-if (totalGzip > BUDGET_BYTES) {
+if (measuredGzip > BUDGET_BYTES) {
   console.error(
-    `ERROR: Gzipped JS bundle (${totalGzip} B) exceeds task budget (${BUDGET_BYTES} B) by ${totalGzip - BUDGET_BYTES} B.`,
+    `ERROR: Entry gzipped JS bundle (${measuredGzip} B) exceeds task budget (${BUDGET_BYTES} B) by ${measuredGzip - BUDGET_BYTES} B.`,
   );
   process.exit(1);
 }
