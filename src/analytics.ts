@@ -185,25 +185,32 @@ export function createAnalyticsManager(deps: AnalyticsDeps = {}) {
   };
 }
 
-// ─── Default App Singleton ────────────────────────────────────────────────────
+// ─── Default App Singleton (lazy, zero import-time side effects) ─────────────
 
-const defaultManager = createAnalyticsManager();
-defaultManager.attachLifecycle();
+let defaultManager: ReturnType<typeof createAnalyticsManager> | null = null;
+
+function getDefaultManager(): ReturnType<typeof createAnalyticsManager> {
+  if (!defaultManager) {
+    defaultManager = createAnalyticsManager();
+    defaultManager.attachLifecycle();
+  }
+  return defaultManager;
+}
 
 export function recordTap(): void {
-  defaultManager.recordTap();
+  getDefaultManager().recordTap();
 }
 
 export function getCurrentSession(): Readonly<SessionRecord> {
-  return defaultManager.getCurrentSession();
+  return getDefaultManager().getCurrentSession();
 }
 
 export function flushAnalytics(): SessionRecord[] {
-  return defaultManager.flush();
+  return getDefaultManager().flush();
 }
 
 export function downloadAnalyticsCSV(): void {
-  const sessions = defaultManager.flush();
+  const sessions = getDefaultManager().flush();
   const csvContent = buildAnalyticsCsv(sessions);
 
   const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });

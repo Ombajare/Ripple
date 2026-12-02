@@ -34,20 +34,8 @@ import {
 import { rippleEvents } from "./logic/eventBus.js";
 import { loadSettings } from "./settings.js";
 import { setupHUD } from "./hud.js";
+import { createLazySubsystems } from "./lazySubsystems.js";
 import { CONFIG } from "./config.js";
-import { recordTap, downloadAnalyticsCSV, getCurrentSession } from "./analytics.js";
-import {
-  initDebug,
-  toggleDebugPanel,
-  recordTapTelemetry,
-  exportMeasurementsJSON,
-} from "./debug.js";
-import {
-  initFeelTest,
-  recordFeelTestTap,
-  downloadFeelTestCSV,
-  showObservationForm,
-} from "./feelTest.js";
 
 function main(): void {
   const canvas = document.getElementById("canvas") as HTMLCanvasElement | null;
@@ -84,8 +72,10 @@ function main(): void {
   const unsubEco = rippleEvents.on("ecoChanged", (e) => {
     setAudioEcoMode(e.isLowDetail);
   });
-  initDebug();
-  initFeelTest();
+  const subsystems = createLazySubsystems();
+  if (typeof window !== "undefined") {
+    subsystems.initFromQuery(window.location.search);
+  }
   registerServiceWorker();
 
   let hasTappedFirst = false;
@@ -96,16 +86,17 @@ function main(): void {
     (x: number, y: number, speed: number, tapTimestampMs: number, isDrag = false) => {
       reportUserInput();
 
-      // Dismiss first-run sound notice on the first tap
+      // Dismiss first-run sound notice and load analytics lazily on first input
       if (!hasTappedFirst) {
         hasTappedFirst = true;
         dismissFirstRunNotice();
+        subsystems.onFirstInput();
       }
 
       // Log discrete taps only in analytics & Feel Test (avoid inflating counts during drag)
       if (!isDrag) {
-        recordTap();
-        recordFeelTestTap();
+        subsystems.recordTap();
+        subsystems.recordFeelTestTap();
       }
 
       // Trigger audio note (quantized if magnetic timing is active)
@@ -115,14 +106,14 @@ function main(): void {
       spawnRing(x, y, ping ? ping.freq : undefined);
 
       // Record latency telemetry for debug panel & export buffer
-      recordTapTelemetry(tapTimestampMs, ping, speed, isDrag);
+      subsystems.recordTapTelemetry(tapTimestampMs, ping, speed, isDrag);
     },
     () => {
       reportUserInput();
     },
     () => {
       // 3-finger tap or keyboard shortcut triggers hidden debug panel
-      toggleDebugPanel();
+      subsystems.toggleDebugPanel();
     },
   );
 
@@ -130,17 +121,17 @@ function main(): void {
   const stopLoop = startLoop();
 
   // ── 4. Wire settings HUD ──────────────────────────────────────────────────
-  setupHUD();
+  setupHUD(() => subsystems.toggleDebugPanel());
 
   // ── 5. Expose Global Utilities for Console / Script Access ────────────────
   if (typeof window !== "undefined") {
     const win = window as unknown as Record<string, unknown>;
-    win.toggleDebugPanel = toggleDebugPanel;
-    win.downloadAnalyticsCSV = downloadAnalyticsCSV;
-    win.exportMeasurementsJSON = exportMeasurementsJSON;
-    win.getRippleAnalytics = getCurrentSession;
-    win.downloadFeelTestCSV = downloadFeelTestCSV;
-    win.showObservationForm = showObservationForm;
+    win.toggleDebugPanel = () => subsystems.toggleDebugPanel();
+    win.downloadAnalyticsCSV = () => subsystems.downloadAnalyticsCSV();
+    win.exportMeasurementsJSON = () => subsystems.exportMeasurementsJSON();
+    win.getRippleAnalytics = () => subsystems.getRippleAnalytics();
+    win.downloadFeelTestCSV = () => subsystems.downloadFeelTestCSV();
+    win.showObservationForm = () => subsystems.showObservationForm();
   }
 
   // ── 6. HMR Cleanup ────────────────────────────────────────────────────────

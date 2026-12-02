@@ -7,7 +7,6 @@ import {
   setScale,
 } from "./audio";
 import { CONFIG } from "./config";
-import { toggleDebugPanel } from "./debug";
 import {
   closePopover,
   createHudState,
@@ -23,7 +22,7 @@ import {
 } from "./renderer";
 import { getSettings, saveSettings } from "./settings";
 
-export function setupHUD(): () => void {
+export function setupHUD(onToggleDebug?: () => void): () => void {
   const hud = document.getElementById("hud");
   if (!hud) return () => {};
 
@@ -185,7 +184,7 @@ export function setupHUD(): () => void {
   });
 
   btnDebug?.addEventListener("click", () => {
-    toggleDebugPanel();
+    onToggleDebug?.();
   });
 
   const onWindowPointerDown = (e: Event) => {
