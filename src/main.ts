@@ -29,9 +29,12 @@ import {
   playPing,
   toggleMagneticTiming,
   isMagneticTimingEnabled,
+  setMagneticTiming,
   setScale,
   getActiveScaleId,
+  setMasterVolume,
 } from "./audio.js";
+import { loadSettings, saveSettings } from "./settings.js";
 import { SCALES } from "./scales.js";
 import { CONFIG } from "./config.js";
 import { recordTap, downloadAnalyticsCSV, getCurrentSession } from "./analytics.js";
@@ -57,6 +60,12 @@ function main(): void {
     // Automatic idle ripple audio ping (quiet)
     playPing(rx, ry, canvas.width, canvas.height, 0, CONFIG.idle.autoRippleVolumeFactor);
   });
+
+  const settings = loadSettings();
+  setScale(settings.scaleId);
+  setMagneticTiming(settings.magneticTiming);
+  setMotionPreference(settings.motionPreference);
+  setMasterVolume(settings.masterVolume);
 
   const badgeSoundOff = document.getElementById("badge-sound-off");
   const cleanupAudio = initAudio((isSoundOffVisible: boolean) => {
@@ -180,6 +189,7 @@ function setupHUD(): void {
 
     btnMagnetic.addEventListener("click", () => {
       const active = toggleMagneticTiming();
+      saveSettings({ magneticTiming: active });
       updateMagneticUI(active);
     });
   }
@@ -202,7 +212,9 @@ function setupHUD(): void {
     btnMotion.addEventListener("click", () => {
       const current = getMotionPreference();
       const nextIdx = (motionModes.indexOf(current) + 1) % motionModes.length;
-      setMotionPreference(motionModes[nextIdx]!);
+      const nextMode = motionModes[nextIdx]!;
+      setMotionPreference(nextMode);
+      saveSettings({ motionPreference: nextMode });
       updateMotionUI();
     });
   }
@@ -224,6 +236,7 @@ function setupHUD(): void {
       const currentIdx = SCALES.findIndex((s) => s.id === currentId);
       const nextScale = SCALES[(currentIdx + 1) % SCALES.length]!;
       setScale(nextScale.id);
+      saveSettings({ scaleId: nextScale.id });
       updateScaleUI();
     });
   }
