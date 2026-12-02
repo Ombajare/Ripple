@@ -14,6 +14,7 @@
  */
 
 import { CONFIG } from "./config.js";
+import { createHslaColorCache } from "./logic/colorCache.js";
 import { rippleEvents } from "./logic/eventBus.js";
 import type { RingBornEvent, RingsCrossedEvent } from "./logic/eventBus.js";
 import { computeRingAlpha, evaluateRingCrossings, easeOutQuart } from "./logic/ring.js";
@@ -121,6 +122,8 @@ const shimmers: ShimmerParticle[] = Array.from({ length: MAX_SHIMMERS }, () => (
 }));
 
 let fireflies: Firefly[] = [];
+const activeRingsPool: Ring[] = [];
+const ringColorCache = createHslaColorCache();
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
@@ -478,7 +481,13 @@ function render(now: number): void {
 }
 
 function updateAndCrossRings(now: number): void {
-  const activeRings: Ring[] = [];
+  let activeRings: Ring[];
+  if (CONFIG.renderer.zeroAllocRingLoop) {
+    activeRingsPool.length = 0;
+    activeRings = activeRingsPool;
+  } else {
+    activeRings = [];
+  }
   const reducedMotion = isReducedMotionActive();
   const curve = CONFIG.renderer.ringFadeCurve;
   const minAlpha = CONFIG.renderer.minVisibleAlpha;
@@ -605,7 +614,9 @@ function renderRings(ctx: CanvasRenderingContext2D, _now: number, dpr: number): 
       const glowAlpha = alpha * (g === 0 ? coreAlphaScale : outerAlphaScale / g);
       ctx.beginPath();
       ctx.arc(ring.x, ring.y, Math.max(1, ring.radius - spread * 0.5), 0, Math.PI * 2);
-      ctx.strokeStyle = `hsla(${ring.hue}, 100%, ${lightness}%, ${glowAlpha.toFixed(3)})`;
+      ctx.strokeStyle = CONFIG.renderer.colorCacheEnabled
+        ? ringColorCache.getHsla(ring.hue, lightness, glowAlpha)
+        : `hsla(${ring.hue}, 100%, ${lightness}%, ${glowAlpha.toFixed(3)})`;
       ctx.lineWidth = baseLineWidth + spread;
       ctx.stroke();
     }

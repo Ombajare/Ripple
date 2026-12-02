@@ -189,6 +189,10 @@ export const CONFIG = {
     maxDpr: 2,
     /** Debounce window (ms) for window resize events so storms don't wipe the canvas. */
     resizeDebounceMs: 150,
+    /** Reuse activeRings array across frames (false falls back to per-frame array). */
+    zeroAllocRingLoop: true,
+    /** Cache quantized hsla strings across frames (false falls back to template strings). */
+    colorCacheEnabled: true,
   },
 } as const;
 
