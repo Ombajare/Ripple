@@ -28,18 +28,22 @@ import {
   configureAudioSession,
   createIdempotentResumer,
 } from "./logic/audioLifecycle.js";
+import {
+  buildScaledTriangleWaveCoeffs,
+  fillReverbChannelRecurrence,
+} from "./logic/reverbIr.js";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface VoiceNodes {
   osc1: OscillatorNode;
   osc2: OscillatorNode;
-  osc2Atten: GainNode;
-  mixGain: GainNode;
   envGain: GainNode;
   voiceLP: BiquadFilterNode;
-  dryGain: GainNode;
   sendGain: GainNode;
+  osc2Atten?: GainNode;
+  mixGain?: GainNode;
+  dryGain?: GainNode;
   isSoftSineOnly?: boolean;
 }
 
@@ -66,6 +70,11 @@ let masterGain: GainNode | null = null;
 let limiter: DynamicsCompressorNode | null = null;
 let reverb: ConvolverNode | null = null;
 let reverbReturn: GainNode | null = null;
+let scaledTriangleWave: PeriodicWave | null = null;
+let fullIrBuffer: AudioBuffer | null = null;
+let ecoIrBuffer: AudioBuffer | null = null;
+let audioEcoMode = false;
+let irTimer: number | null = null;
 let currentMasterVolume: number = CONFIG.audio.masterGainDefault;
 
 const pool: Voice[] = [];
@@ -155,6 +164,10 @@ export function initAudio(onStateChange?: AudioStateListener): () => void {
       clearTimeout(unlockGraceTimer);
       unlockGraceTimer = null;
     }
+    if (irTimer !== null) {
+      clearTimeout(irTimer);
+      irTimer = null;
+    }
     lifecycleCleanup = null;
   };
   return lifecycleCleanup;
@@ -186,6 +199,16 @@ export function setScale(id: string): void {
 
 export function getActiveScaleId(): string {
   return activeScale.id;
+}
+
+/**
+ * Switches reverb impulse response between full and lighter eco-mode durations.
+ */
+export function setAudioEcoMode(isEco: boolean): void {
+  audioEcoMode = isEco;
+  if (ctx && reverb && irTimer === null) {
+    reverb.buffer = getOrBuildIR(ctx, isEco);
+  }
 }
 
 /**
@@ -483,14 +506,42 @@ function ensureCtx(): AudioContext | null {
   return ctx;
 }
 
+function getOrBuildIR(audioCtx: AudioContext, isEco: boolean): AudioBuffer {
+  if (isEco) {
+    if (!ecoIrBuffer) {
+      ecoIrBuffer = generateIR(audioCtx, CONFIG.audio.ecoIrDurationS, CONFIG.audio.irDecay);
+    }
+    return ecoIrBuffer;
+  }
+  if (!fullIrBuffer) {
+    fullIrBuffer = generateIR(audioCtx, CONFIG.audio.irDurationS, CONFIG.audio.irDecay);
+  }
+  return fullIrBuffer;
+}
+
 function buildMasterGraph(audioCtx: AudioContext): void {
-  // Synthesised impulse response reverb (no sample files)
+  if (typeof audioCtx.createPeriodicWave === "function") {
+    const { real, imag } = buildScaledTriangleWaveCoeffs(CONFIG.audio.osc2TriangleAtten);
+    scaledTriangleWave = audioCtx.createPeriodicWave(real, imag);
+  } else {
+    scaledTriangleWave = null;
+  }
+
+  // Synthesised impulse response reverb (deferred off the first-tap critical path)
   reverb = audioCtx.createConvolver();
-  reverb.buffer = generateIR(
-    audioCtx,
-    CONFIG.audio.irDurationS,
-    CONFIG.audio.irDecay,
-  );
+  fullIrBuffer = null;
+  ecoIrBuffer = null;
+  if (CONFIG.audio.deferredIrEnabled && typeof window !== "undefined") {
+    if (irTimer !== null) clearTimeout(irTimer);
+    irTimer = window.setTimeout(() => {
+      irTimer = null;
+      if (ctx === audioCtx && reverb) {
+        reverb.buffer = getOrBuildIR(audioCtx, audioEcoMode);
+      }
+    }, 0);
+  } else {
+    reverb.buffer = getOrBuildIR(audioCtx, audioEcoMode);
+  }
 
   reverbReturn = audioCtx.createGain();
   reverbReturn.gain.value = 1.0;
@@ -537,69 +588,82 @@ function buildAndPlayVoice(
   osc1.frequency.value = freq;
 
   const osc2 = audioCtx.createOscillator();
-  osc2.type = "triangle";
   osc2.frequency.value = freq;
   osc2.detune.value = (Math.random() - 0.5) * 6; // ±3 cents warmth
 
-  const osc2Atten = audioCtx.createGain();
-  osc2Atten.gain.value = isSoftSineOnly ? 0.0 : CONFIG.audio.osc2TriangleAtten;
-
-  const mixGain = audioCtx.createGain();
-  mixGain.gain.value = 1.0;
-
   const envGain = audioCtx.createGain();
   const startTime = Math.max(audioCtx.currentTime, time);
-
-  // Set gain curve
-  envGain.gain.setValueAtTime(0.0001, startTime);
-  envGain.gain.linearRampToValueAtTime(
-    CONFIG.audio.peakGain * volume,
-    startTime + attackS,
-  );
-  envGain.gain.exponentialRampToValueAtTime(0.0001, startTime + attackS + releaseS);
+  const dryFactor = Math.max(0.05, 1.0 - reverbWet * 0.65);
 
   const voiceLP = audioCtx.createBiquadFilter();
   voiceLP.type = "lowpass";
   voiceLP.frequency.value = cutoff;
   voiceLP.Q.value = 0.8;
 
-  const dryGain = audioCtx.createGain();
-  dryGain.gain.value = Math.max(0.05, 1.0 - reverbWet * 0.65);
-
   const sendGain = audioCtx.createGain();
-  sendGain.gain.value = reverbWet;
 
-  // Signal graph
-  osc1.connect(mixGain);
-  if (!isSoftSineOnly) {
-    osc2.connect(osc2Atten);
-    osc2Atten.connect(mixGain);
+  let nodes: VoiceNodes;
+  if (CONFIG.audio.fiveNodeVoiceEnabled) {
+    // 5-node voice graph: osc1, osc2 (PeriodicWave), envGain, voiceLP, sendGain
+    if (!isSoftSineOnly) {
+      if (scaledTriangleWave && typeof osc2.setPeriodicWave === "function") {
+        osc2.setPeriodicWave(scaledTriangleWave);
+      } else {
+        osc2.type = "triangle";
+      }
+      osc2.connect(envGain);
+    }
+    osc1.connect(envGain);
+
+    envGain.gain.setValueAtTime(0.0001, startTime);
+    envGain.gain.linearRampToValueAtTime(
+      CONFIG.audio.peakGain * volume * dryFactor,
+      startTime + attackS,
+    );
+    envGain.gain.exponentialRampToValueAtTime(0.0001, startTime + attackS + releaseS);
+
+    sendGain.gain.value = reverbWet / dryFactor;
+    envGain.connect(voiceLP);
+    voiceLP.connect(masterBus!);
+    voiceLP.connect(sendGain);
+    sendGain.connect(reverb!);
+
+    nodes = { osc1, osc2, envGain, voiceLP, sendGain, isSoftSineOnly };
+  } else {
+    osc2.type = "triangle";
+    const osc2Atten = audioCtx.createGain();
+    osc2Atten.gain.value = isSoftSineOnly ? 0.0 : CONFIG.audio.osc2TriangleAtten;
+    const mixGain = audioCtx.createGain();
+    mixGain.gain.value = 1.0;
+
+    envGain.gain.setValueAtTime(0.0001, startTime);
+    envGain.gain.linearRampToValueAtTime(CONFIG.audio.peakGain * volume, startTime + attackS);
+    envGain.gain.exponentialRampToValueAtTime(0.0001, startTime + attackS + releaseS);
+
+    const dryGain = audioCtx.createGain();
+    dryGain.gain.value = dryFactor;
+    sendGain.gain.value = reverbWet;
+
+    osc1.connect(mixGain);
+    if (!isSoftSineOnly) {
+      osc2.connect(osc2Atten);
+      osc2Atten.connect(mixGain);
+    }
+    mixGain.connect(envGain);
+    envGain.connect(voiceLP);
+    voiceLP.connect(dryGain);
+    voiceLP.connect(sendGain);
+    dryGain.connect(masterBus!);
+    sendGain.connect(reverb!);
+
+    nodes = { osc1, osc2, osc2Atten, mixGain, envGain, voiceLP, dryGain, sendGain, isSoftSineOnly };
   }
-  mixGain.connect(envGain);
-  envGain.connect(voiceLP);
-  voiceLP.connect(dryGain);
-  voiceLP.connect(sendGain);
-
-  dryGain.connect(masterBus!);
-  sendGain.connect(reverb!);
 
   const totalDuration = attackS + releaseS + 0.1;
   osc1.start(startTime);
   if (!isSoftSineOnly) osc2.start(startTime);
   osc1.stop(startTime + totalDuration);
   if (!isSoftSineOnly) osc2.stop(startTime + totalDuration);
-
-  const nodes: VoiceNodes = {
-    osc1,
-    osc2,
-    osc2Atten,
-    mixGain,
-    envGain,
-    voiceLP,
-    dryGain,
-    sendGain,
-    isSoftSineOnly,
-  };
 
   const gen = activateVoiceSlot(voice, nodes, ++voiceBirthSeq);
 
@@ -610,10 +674,11 @@ function buildAndPlayVoice(
 }
 
 function disconnectVoiceNodes(n: VoiceNodes): void {
-  const list: AudioNode[] = [
-    n.osc1, n.osc2, n.osc2Atten, n.mixGain, n.envGain, n.voiceLP, n.dryGain, n.sendGain,
+  const list: Array<AudioNode | undefined> = [
+    n.osc1, n.osc2, n.envGain, n.voiceLP, n.sendGain, n.osc2Atten, n.mixGain, n.dryGain,
   ];
   for (const node of list) {
+    if (!node) continue;
     try { node.disconnect(); } catch {}
   }
 }
@@ -665,15 +730,7 @@ function generateIR(
   const buf = audioCtx.createBuffer(2, len, sr);
 
   for (let ch = 0; ch < 2; ch++) {
-    const data = buf.getChannelData(ch);
-    for (let i = 0; i < len; i++) {
-      const env = Math.pow(1 - i / len, decay);
-      data[i] = (Math.random() * 2 - 1) * env;
-    }
-    // Pre-delay smoothing
-    for (let i = 1; i < 64 && i < len; i++) {
-      data[i] = data[i]! * 0.1 + (data[i - 1] ?? 0) * 0.9;
-    }
+    fillReverbChannelRecurrence(buf.getChannelData(ch), decay);
   }
   return buf;
 }

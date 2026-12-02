@@ -29,6 +29,7 @@ import {
   setMagneticTiming,
   setScale,
   setMasterVolume,
+  setAudioEcoMode,
 } from "./audio.js";
 import { rippleEvents } from "./logic/eventBus.js";
 import { loadSettings } from "./settings.js";
@@ -79,6 +80,9 @@ function main(): void {
     if (playInterferenceReward(e.lowerFreq, e.yNorm)) {
       e.handled = true;
     }
+  });
+  const unsubEco = rippleEvents.on("ecoChanged", (e) => {
+    setAudioEcoMode(e.isLowDetail);
   });
   initDebug();
   initFeelTest();
@@ -149,6 +153,7 @@ function main(): void {
       detachInput();
       unsubBorn();
       unsubCrossed();
+      unsubEco();
       cleanupAudio();
     });
   }

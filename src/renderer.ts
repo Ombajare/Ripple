@@ -431,6 +431,7 @@ function render(now: number): void {
 
   if (stepEcoState(ecoState, dtMs, now, CONFIG.performance)) {
     resizeCanvas();
+    rippleEvents.emit("ecoChanged", { isLowDetail: ecoState.isLowDetailMode });
   }
 
   const dpr = getDpr();
