@@ -22,6 +22,12 @@ import {
   releaseVoiceSlot,
   type ManagedVoiceSlot,
 } from "./logic/audioMath.js";
+import {
+  shouldResumeAudio,
+  shouldShowSoundOff,
+  configureAudioSession,
+  createIdempotentResumer,
+} from "./logic/audioLifecycle.js";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -73,6 +79,18 @@ let magneticTimingEnabled: boolean = CONFIG.timing.magneticEnabledDefault;
 // Rate-limiting timestamps for interference reward
 const interferenceTimestamps: number[] = [];
 
+export type AudioStateListener = (isSoundOffVisible: boolean, state: string) => void;
+
+let audioStateListener: AudioStateListener | null = null;
+let hasEverRun = false;
+let unlockGraceElapsed = false;
+let unlockGraceTimer: number | null = null;
+let lifecycleCleanup: (() => void) | null = null;
+
+const resumeIfNeeded = createIdempotentResumer(() => {
+  notifyAudioState();
+});
+
 export interface PingResult {
   freq: number;
   scheduledTime: number;
@@ -108,10 +126,36 @@ export function getAudioLatencies(): { baseLatencyMs: number; outputLatencyMs: n
 }
 
 /**
- * Initializes the audio subsystem if needed (or warms up on user interaction).
+ * Initializes the shared audio lifecycle listeners (pointerup, click, visibilitychange)
+ * and iOS audioSession where supported. Does not create AudioContext before a user gesture.
  */
-export function initAudio(): void {
-  ensureCtx();
+export function initAudio(onStateChange?: AudioStateListener): () => void {
+  audioStateListener = onStateChange ?? null;
+  applyPlaybackAudioSession();
+
+  if (lifecycleCleanup) {
+    return lifecycleCleanup;
+  }
+
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return () => {};
+  }
+
+  window.addEventListener("pointerup", handleAudioLifecycleEvent, true);
+  window.addEventListener("click", handleAudioLifecycleEvent, true);
+  document.addEventListener("visibilitychange", handleAudioLifecycleEvent);
+
+  lifecycleCleanup = () => {
+    window.removeEventListener("pointerup", handleAudioLifecycleEvent, true);
+    window.removeEventListener("click", handleAudioLifecycleEvent, true);
+    document.removeEventListener("visibilitychange", handleAudioLifecycleEvent);
+    if (unlockGraceTimer !== null) {
+      clearTimeout(unlockGraceTimer);
+      unlockGraceTimer = null;
+    }
+    lifecycleCleanup = null;
+  };
+  return lifecycleCleanup;
 }
 
 /**
@@ -336,19 +380,85 @@ function processLookaheadQueue(): void {
 
 // ─── Graph Construction & Voice Lifecycle ─────────────────────────────────────
 
+function applyPlaybackAudioSession(): void {
+  const nav =
+    typeof navigator !== "undefined"
+      ? (navigator as unknown as { audioSession?: { type?: string } })
+      : undefined;
+  configureAudioSession(nav, CONFIG.audio.useAudioSessionPlayback);
+}
+
+function notifyAudioState(): void {
+  if (!ctx) {
+    audioStateListener?.(false, "uninitialized");
+    return;
+  }
+  if (ctx.state === "running") {
+    hasEverRun = true;
+    unlockGraceElapsed = true;
+    if (unlockGraceTimer !== null) {
+      clearTimeout(unlockGraceTimer);
+      unlockGraceTimer = null;
+    }
+  }
+  const showOff = shouldShowSoundOff(true, ctx.state, hasEverRun, unlockGraceElapsed);
+  audioStateListener?.(showOff, ctx.state);
+}
+
+/**
+ * Shared visibility & gesture lifecycle handler.
+ * F6 (suspend-when-hidden) will hook into the document.hidden branch here.
+ */
+function handleAudioLifecycleEvent(event?: Event): void {
+  const isHidden = typeof document !== "undefined" && document.hidden;
+  if (isHidden) {
+    // Reserved for F6: suspend-when-hidden
+    notifyAudioState();
+    return;
+  }
+
+  const isUserGesture = event?.type === "pointerup" || event?.type === "click";
+  if (!ctx) {
+    if (isUserGesture) {
+      ensureCtx();
+    }
+    return;
+  }
+
+  if (shouldResumeAudio(ctx.state, false)) {
+    void resumeIfNeeded(ctx, false, applyPlaybackAudioSession);
+  } else {
+    notifyAudioState();
+  }
+}
+
 function ensureCtx(): AudioContext | null {
   if (!ctx) {
+    applyPlaybackAudioSession();
     try {
       ctx = new AudioContext();
     } catch {
       return null;
     }
+    ctx.addEventListener?.("statechange", notifyAudioState);
     buildMasterGraph(ctx);
     startScheduler();
+
+    if (ctx.state !== "running" && typeof window !== "undefined") {
+      unlockGraceElapsed = false;
+      unlockGraceTimer = window.setTimeout(() => {
+        unlockGraceElapsed = true;
+        unlockGraceTimer = null;
+        notifyAudioState();
+      }, 150);
+    }
   }
 
-  if (ctx.state === "suspended") {
-    ctx.resume().catch(() => {});
+  const isHidden = typeof document !== "undefined" && document.hidden;
+  if (shouldResumeAudio(ctx.state, isHidden)) {
+    void resumeIfNeeded(ctx, isHidden, applyPlaybackAudioSession);
+  } else {
+    notifyAudioState();
   }
   return ctx;
 }

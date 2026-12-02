@@ -139,6 +139,11 @@
         color: #a5e3ff;
       }
 
+      .hud-btn.warning {
+        border-color: rgba(255, 180, 80, 0.45);
+        color: #ffd28a;
+      }
+
       .hud-badge {
         background: rgba(12, 12, 14, 0.45);
         backdrop-filter: blur(6px);
@@ -174,6 +179,10 @@
 
     <!-- Settings & Status HUD -->
     <div id="hud">
+      <button id="badge-sound-off" class="hud-btn warning" style="display: none;" title="Sound is paused or interrupted — tap to resume">
+        <span>🔇</span><span>Sound off</span>
+      </button>
+
       <button id="btn-magnetic" class="hud-btn active" title="Toggle magnetic quantization on eighth-note grid">
         <span>🧲</span><span id="label-magnetic">Grid: ON</span>
       </button>

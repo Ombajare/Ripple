@@ -127,6 +127,8 @@ export const CONFIG = {
     volumeMax: 1.0,
     irDurationS: 2.8,
     irDecay: 2.3,
+    /** Use navigator.audioSession.type = 'playback' on iOS Safari where supported. */
+    useAudioSessionPlayback: true,
   },
 
   // ─── Visual Renderer ──────────────────────────────────────────────────────

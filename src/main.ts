@@ -58,7 +58,12 @@ function main(): void {
     playPing(rx, ry, canvas.width, canvas.height, 0, CONFIG.idle.autoRippleVolumeFactor);
   });
 
-  initAudio();
+  const badgeSoundOff = document.getElementById("badge-sound-off");
+  const cleanupAudio = initAudio((isSoundOffVisible: boolean) => {
+    if (badgeSoundOff) {
+      badgeSoundOff.style.display = isSoundOffVisible ? "inline-flex" : "none";
+    }
+  });
   initDebug();
   initFeelTest();
   registerServiceWorker();
@@ -124,6 +129,7 @@ function main(): void {
     hot.dispose(() => {
       stopLoop();
       detachInput();
+      cleanupAudio();
     });
   }
 }
