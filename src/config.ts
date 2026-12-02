@@ -152,6 +152,14 @@ export const CONFIG = {
     sampleWindowMs: 80,
   },
 
+  // ─── Local Analytics ──────────────────────────────────────────────────────
+  analytics: {
+    /** Maximum number of historical sessions retained in localStorage. */
+    maxSessions: 50,
+    /** Throttle interval (ms) for flushing analytics to localStorage. */
+    flushIntervalMs: 5_000,
+  },
+
   // ─── Visual Renderer ──────────────────────────────────────────────────────
   renderer: {
     maxRings: 150,
