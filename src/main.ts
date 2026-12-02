@@ -19,23 +19,17 @@ import {
   startLoop,
   reportUserInput,
   setMotionPreference,
-  getMotionPreference,
-  getPerformanceState,
 } from "./renderer.js";
-import type { MotionPreference } from "./renderer.js";
 import { attachInput } from "./input.js";
 import {
   initAudio,
   playPing,
-  toggleMagneticTiming,
-  isMagneticTimingEnabled,
   setMagneticTiming,
   setScale,
-  getActiveScaleId,
   setMasterVolume,
 } from "./audio.js";
-import { loadSettings, saveSettings } from "./settings.js";
-import { SCALES } from "./scales.js";
+import { loadSettings } from "./settings.js";
+import { setupHUD } from "./hud.js";
 import { CONFIG } from "./config.js";
 import { recordTap, downloadAnalyticsCSV, getCurrentSession } from "./analytics.js";
 import {
@@ -164,106 +158,6 @@ function registerServiceWorker(): void {
     window.addEventListener("load", () => {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     });
-  }
-}
-
-function setupHUD(): void {
-  const hud = document.getElementById("hud");
-  if (!hud) return;
-
-  // Prevent canvas taps underneath the HUD
-  hud.addEventListener("pointerdown", (e) => e.stopPropagation());
-  hud.addEventListener("pointerup", (e) => e.stopPropagation());
-  hud.addEventListener("click", (e) => e.stopPropagation());
-
-  // ── Magnetic Timing Toggle ────────────────────────────────────────────────
-  const btnMagnetic = document.getElementById("btn-magnetic");
-  const labelMagnetic = document.getElementById("label-magnetic");
-
-  if (btnMagnetic && labelMagnetic) {
-    const updateMagneticUI = (active: boolean) => {
-      btnMagnetic.classList.toggle("active", active);
-      labelMagnetic.textContent = `Grid: ${active ? "ON" : "OFF"}`;
-    };
-    updateMagneticUI(isMagneticTimingEnabled());
-
-    btnMagnetic.addEventListener("click", () => {
-      const active = toggleMagneticTiming();
-      saveSettings({ magneticTiming: active });
-      updateMagneticUI(active);
-    });
-  }
-
-  // ── Motion Preference Cycle (Auto → Reduced → Standard) ───────────────────
-  const btnMotion = document.getElementById("btn-motion");
-  const labelMotion = document.getElementById("label-motion");
-  const motionModes: MotionPreference[] = ["auto", "reduced", "standard"];
-
-  if (btnMotion && labelMotion) {
-    const updateMotionUI = () => {
-      const current = getMotionPreference();
-      const label =
-        current === "auto" ? "Motion: Auto" : current === "reduced" ? "Motion: Reduced" : "Motion: Full";
-      labelMotion.textContent = label;
-      btnMotion.classList.toggle("active", current === "reduced");
-    };
-    updateMotionUI();
-
-    btnMotion.addEventListener("click", () => {
-      const current = getMotionPreference();
-      const nextIdx = (motionModes.indexOf(current) + 1) % motionModes.length;
-      const nextMode = motionModes[nextIdx]!;
-      setMotionPreference(nextMode);
-      saveSettings({ motionPreference: nextMode });
-      updateMotionUI();
-    });
-  }
-
-  // ── Musical Scale Switcher ────────────────────────────────────────────────
-  const btnScale = document.getElementById("btn-scale");
-  const labelScale = document.getElementById("label-scale");
-
-  if (btnScale && labelScale) {
-    const updateScaleUI = () => {
-      const currentId = getActiveScaleId();
-      const current = SCALES.find((s) => s.id === currentId) ?? SCALES[0]!;
-      labelScale.textContent = current.name;
-    };
-    updateScaleUI();
-
-    btnScale.addEventListener("click", () => {
-      const currentId = getActiveScaleId();
-      const currentIdx = SCALES.findIndex((s) => s.id === currentId);
-      const nextScale = SCALES[(currentIdx + 1) % SCALES.length]!;
-      setScale(nextScale.id);
-      saveSettings({ scaleId: nextScale.id });
-      updateScaleUI();
-    });
-  }
-
-  // ── Hidden Debug Panel Button in HUD ──────────────────────────────────────
-  const btnDebug = document.getElementById("btn-debug");
-  if (btnDebug) {
-    btnDebug.addEventListener("click", () => {
-      toggleDebugPanel();
-    });
-  }
-
-  // ── Adaptive Performance HUD Indicator ────────────────────────────────────
-  const indicatorPerf = document.getElementById("indicator-perf");
-  const labelPerf = document.getElementById("label-perf");
-
-  if (indicatorPerf && labelPerf) {
-    window.setInterval(() => {
-      const { isLowDetail, frameTimeMs } = getPerformanceState();
-      indicatorPerf.classList.toggle("low", isLowDetail);
-      if (isLowDetail) {
-        labelPerf.textContent = "Eco Mode";
-      } else {
-        const fps = Math.min(60, Math.round(1000 / Math.max(1, frameTimeMs)));
-        labelPerf.textContent = `${fps} fps`;
-      }
-    }, 500);
   }
 }
 

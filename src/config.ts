@@ -160,6 +160,14 @@ export const CONFIG = {
     flushIntervalMs: 5_000,
   },
 
+  // ─── HUD & Quiet Settings ─────────────────────────────────────────────────
+  hud: {
+    /** Auto-fade delay (ms) after play/inactivity when popover is closed. */
+    fadeDelayMs: 3_000,
+    /** Set false to keep the quiet settings button always opaque. */
+    autoFadeEnabled: true,
+  },
+
   // ─── Visual Renderer ──────────────────────────────────────────────────────
   renderer: {
     maxRings: 150,
