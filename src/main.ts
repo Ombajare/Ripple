@@ -24,10 +24,13 @@ import { attachInput } from "./input.js";
 import {
   initAudio,
   playPing,
+  playInterferenceReward,
+  getFrequencyForX,
   setMagneticTiming,
   setScale,
   setMasterVolume,
 } from "./audio.js";
+import { rippleEvents } from "./logic/eventBus.js";
 import { loadSettings } from "./settings.js";
 import { setupHUD } from "./hud.js";
 import { CONFIG } from "./config.js";
@@ -65,6 +68,16 @@ function main(): void {
   const cleanupAudio = initAudio((isSoundOffVisible: boolean) => {
     if (badgeSoundOff) {
       badgeSoundOff.style.display = isSoundOffVisible ? "inline-flex" : "none";
+    }
+  });
+
+  // Wire renderer ↔ audio strictly via typed event bus
+  const unsubBorn = rippleEvents.on("ringBorn", (e) => {
+    if (!e.freq) e.freq = getFrequencyForX(e.xNorm);
+  });
+  const unsubCrossed = rippleEvents.on("ringsCrossed", (e) => {
+    if (playInterferenceReward(e.lowerFreq, e.yNorm)) {
+      e.handled = true;
     }
   });
   initDebug();
@@ -134,6 +147,8 @@ function main(): void {
     hot.dispose(() => {
       stopLoop();
       detachInput();
+      unsubBorn();
+      unsubCrossed();
       cleanupAudio();
     });
   }
