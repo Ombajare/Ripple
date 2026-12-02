@@ -7,6 +7,11 @@ export interface VoiceSlotMeta {
   bornAt: number;
 }
 
+export interface ManagedVoiceSlot<TNodes = unknown> extends VoiceSlotMeta {
+  generation: number;
+  nodes: TNodes | null;
+}
+
 export type VoiceAcquireDecision =
   | { kind: "reuse"; index: number }
   | { kind: "grow" }
@@ -43,4 +48,29 @@ export function selectVoiceSlot(
     }
   }
   return { kind: "evict", index: oldestIdx };
+}
+
+export function activateVoiceSlot<TNodes>(
+  slot: ManagedVoiceSlot<TNodes>,
+  nodes: TNodes,
+  bornAt: number,
+): number {
+  slot.generation += 1;
+  slot.nodes = nodes;
+  slot.alive = true;
+  slot.bornAt = bornAt;
+  return slot.generation;
+}
+
+export function releaseVoiceSlot<TNodes>(
+  slot: ManagedVoiceSlot<TNodes>,
+  expectedNodes: TNodes,
+  expectedGeneration: number,
+): boolean {
+  if (slot.generation !== expectedGeneration || slot.nodes !== expectedNodes) {
+    return false;
+  }
+  slot.alive = false;
+  slot.nodes = null;
+  return true;
 }

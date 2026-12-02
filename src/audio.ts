@@ -15,7 +15,13 @@
 import { CONFIG } from "./config.js";
 import { SCALES, DEFAULT_SCALE_ID } from "./scales.js";
 import type { ScalePreset } from "./scales.js";
-import { speedToVolume, selectVoiceSlot } from "./logic/audioMath.js";
+import {
+  speedToVolume,
+  selectVoiceSlot,
+  activateVoiceSlot,
+  releaseVoiceSlot,
+  type ManagedVoiceSlot,
+} from "./logic/audioMath.js";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -28,13 +34,10 @@ interface VoiceNodes {
   voiceLP: BiquadFilterNode;
   dryGain: GainNode;
   sendGain: GainNode;
+  isSoftSineOnly?: boolean;
 }
 
-interface Voice {
-  alive: boolean;
-  bornAt: number;
-  nodes: VoiceNodes | null;
-}
+type Voice = ManagedVoiceSlot<VoiceNodes>;
 
 interface QueuedNote {
   freq: number;
@@ -60,6 +63,7 @@ let reverbReturn: GainNode | null = null;
 const pool: Voice[] = [];
 const noteQueue: QueuedNote[] = [];
 let schedulerTimer: number | null = null;
+let voiceBirthSeq = 0;
 
 let activeScale: ScalePreset =
   SCALES.find((s) => s.id === DEFAULT_SCALE_ID) ?? SCALES[0]!;
@@ -459,16 +463,14 @@ function buildAndPlayVoice(
     voiceLP,
     dryGain,
     sendGain,
+    isSoftSineOnly,
   };
 
-  voice.nodes = nodes;
-  voice.alive = true;
-  voice.bornAt = performance.now();
+  const gen = activateVoiceSlot(voice, nodes, ++voiceBirthSeq);
 
   osc1.onended = () => {
     disconnectVoiceNodes(nodes);
-    voice.alive = false;
-    voice.nodes = null;
+    releaseVoiceSlot(voice, nodes, gen);
   };
 }
 
@@ -489,7 +491,7 @@ function acquireVoice(): Voice {
     return pool[decision.index]!;
   }
   if (decision.kind === "grow") {
-    const v: Voice = { alive: false, bornAt: 0, nodes: null };
+    const v: Voice = { alive: false, bornAt: 0, generation: 0, nodes: null };
     pool.push(v);
     return v;
   }
@@ -500,12 +502,18 @@ function acquireVoice(): Voice {
   if (oldest.nodes && ctx) {
     const t = ctx.currentTime;
     const env = oldest.nodes.envGain;
-    env.gain.cancelScheduledValues(t);
-    env.gain.setValueAtTime(env.gain.value, t);
+    if (typeof env.gain.cancelAndHoldAtTime === "function") {
+      env.gain.cancelAndHoldAtTime(t);
+    } else {
+      env.gain.cancelScheduledValues(t);
+      env.gain.setValueAtTime(Math.max(0.0001, env.gain.value), t);
+    }
     env.gain.linearRampToValueAtTime(0.0001, t + CONFIG.audio.evictFadeS);
     const stopAt = t + CONFIG.audio.evictFadeS + 0.01;
     try { oldest.nodes.osc1.stop(stopAt); } catch {}
-    try { oldest.nodes.osc2.stop(stopAt); } catch {}
+    if (!oldest.nodes.isSoftSineOnly) {
+      try { oldest.nodes.osc2.stop(stopAt); } catch {}
+    }
   }
 
   oldest.alive = false;
