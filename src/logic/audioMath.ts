@@ -1,5 +1,5 @@
 /**
- * logic/audioMath.ts — Pure functions for audio gain mapping and voice-pool bookkeeping.
+ * logic/audioMath.ts — Pure functions for audio gain mapping, loudness budget, and voice-pool bookkeeping.
  */
 
 export interface VoiceSlotMeta {
@@ -25,6 +25,74 @@ export function speedToVolume(
 ): number {
   const v = volumeMin + speed * speedScale;
   return v < volumeMin ? volumeMin : v > volumeMax ? volumeMax : v;
+}
+
+export function velocityToVolume(
+  normalizedSpeed: number | null,
+  isDrag: boolean,
+  volumeMin: number,
+  volumeDefault: number,
+  volumeMax: number,
+  dragSpeedFloor: number,
+  dragSpeedCeiling: number,
+): number {
+  if (!isDrag || normalizedSpeed === null || !Number.isFinite(normalizedSpeed)) {
+    return volumeDefault;
+  }
+  const span = dragSpeedCeiling - dragSpeedFloor;
+  const t = span > 0 ? Math.max(0, Math.min(1, (normalizedSpeed - dragSpeedFloor) / span)) : 0;
+  return volumeMin + t * (volumeMax - volumeMin);
+}
+
+export interface LoudnessBudget {
+  singleTapPeakLinear: number;
+  singleTapPeakDb: number;
+  slowDragPeakDb: number;
+  fastDragPeakDb: number;
+  twentyFourMaxRmsLinear: number;
+  twentyFourMaxRmsDb: number;
+  limiterThresholdDb: number;
+  headroomBelowLimiterDb: number;
+}
+
+export function calculateLoudnessBudget(params: {
+  maxVoices: number;
+  peakGain: number;
+  osc2TriangleAtten: number;
+  masterGainDefault: number;
+  volumeMin: number;
+  volumeDefault: number;
+  volumeMax: number;
+  limiterThresholdDb: number;
+}): LoudnessBudget {
+  const oscPeak = 1 + params.osc2TriangleAtten;
+  const oscRms = Math.sqrt(0.5 + (params.osc2TriangleAtten * params.osc2TriangleAtten) / 3);
+  const toDb = (x: number) => 20 * Math.log10(Math.max(1e-9, x));
+
+  const singleTapPeakLinear =
+    oscPeak * params.peakGain * params.volumeDefault * params.masterGainDefault;
+  const slowDragPeakLinear =
+    oscPeak * params.peakGain * params.volumeMin * params.masterGainDefault;
+  const fastDragPeakLinear =
+    oscPeak * params.peakGain * params.volumeMax * params.masterGainDefault;
+  const twentyFourMaxRmsLinear =
+    Math.sqrt(params.maxVoices) *
+    oscRms *
+    params.peakGain *
+    params.volumeMax *
+    params.masterGainDefault;
+  const twentyFourMaxRmsDb = toDb(twentyFourMaxRmsLinear);
+
+  return {
+    singleTapPeakLinear,
+    singleTapPeakDb: toDb(singleTapPeakLinear),
+    slowDragPeakDb: toDb(slowDragPeakLinear),
+    fastDragPeakDb: toDb(fastDragPeakLinear),
+    twentyFourMaxRmsLinear,
+    twentyFourMaxRmsDb,
+    limiterThresholdDb: params.limiterThresholdDb,
+    headroomBelowLimiterDb: params.limiterThresholdDb - twentyFourMaxRmsDb,
+  };
 }
 
 export function selectVoiceSlot(

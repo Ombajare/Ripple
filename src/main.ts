@@ -73,7 +73,7 @@ function main(): void {
   // ── 2. Wire pointer input ─────────────────────────────────────────────────
   const detachInput = attachInput(
     canvas,
-    (x: number, y: number, speed: number, tapTimestampMs: number) => {
+    (x: number, y: number, speed: number, tapTimestampMs: number, isDrag = false) => {
       reportUserInput();
 
       // Dismiss first-run sound notice on the first tap
@@ -82,18 +82,20 @@ function main(): void {
         dismissFirstRunNotice();
       }
 
-      // Log local privacy-first tap analytics & Feel Test tracking
-      recordTap();
-      recordFeelTestTap();
+      // Log discrete taps only in analytics & Feel Test (avoid inflating counts during drag)
+      if (!isDrag) {
+        recordTap();
+        recordFeelTestTap();
+      }
 
       // Trigger audio note (quantized if magnetic timing is active)
-      const ping = playPing(x, y, canvas.width, canvas.height, speed);
+      const ping = playPing(x, y, canvas.width, canvas.height, speed, 1.0, isDrag);
 
       // Visual spawn is synchronous for instant feedback
       spawnRing(x, y, ping ? ping.freq : undefined);
 
       // Record latency telemetry for debug panel & export buffer
-      recordTapTelemetry(tapTimestampMs, ping);
+      recordTapTelemetry(tapTimestampMs, ping, speed, isDrag);
     },
     () => {
       reportUserInput();

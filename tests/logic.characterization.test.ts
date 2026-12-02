@@ -23,14 +23,12 @@ describe("R0 characterization — ring fade/alpha (legacy bug pinned)", () => {
   });
 });
 
-describe("R0 characterization — volume-from-speed mapping", () => {
-  const { volumeMin, volumeMax, speedScale } = CONFIG.audio;
-
-  it("maps speed = 0 to volumeMin (0.3) and speed = 175 px/ms to full volume (1.0)", () => {
-    expect(speedToVolume(0, volumeMin, volumeMax, speedScale)).toBeCloseTo(0.3, 6);
-    expect(speedToVolume(100, volumeMin, volumeMax, speedScale)).toBeCloseTo(0.7, 6);
-    expect(speedToVolume(175, volumeMin, volumeMax, speedScale)).toBeCloseTo(1.0, 6);
-    expect(speedToVolume(300, volumeMin, volumeMax, speedScale)).toBe(1.0);
+describe("R0 characterization — legacy volume-from-speed mapping", () => {
+  it("maps speed = 0 to 0.3 and speed = 175 px/ms to full volume (1.0)", () => {
+    expect(speedToVolume(0, 0.3, 1.0, 0.004)).toBeCloseTo(0.3, 6);
+    expect(speedToVolume(100, 0.3, 1.0, 0.004)).toBeCloseTo(0.7, 6);
+    expect(speedToVolume(175, 0.3, 1.0, 0.004)).toBeCloseTo(1.0, 6);
+    expect(speedToVolume(300, 0.3, 1.0, 0.004)).toBe(1.0);
   });
 });
 

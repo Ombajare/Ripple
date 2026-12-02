@@ -16,7 +16,7 @@ import { CONFIG } from "./config.js";
 import { SCALES, DEFAULT_SCALE_ID } from "./scales.js";
 import type { ScalePreset } from "./scales.js";
 import {
-  speedToVolume,
+  velocityToVolume,
   selectVoiceSlot,
   activateVoiceSlot,
   releaseVoiceSlot,
@@ -62,9 +62,11 @@ let ctx: AudioContext | null = null;
 
 let masterBus: GainNode | null = null;
 let masterLP: BiquadFilterNode | null = null;
+let masterGain: GainNode | null = null;
 let limiter: DynamicsCompressorNode | null = null;
 let reverb: ConvolverNode | null = null;
 let reverbReturn: GainNode | null = null;
+let currentMasterVolume: number = CONFIG.audio.masterGainDefault;
 
 const pool: Voice[] = [];
 const noteQueue: QueuedNote[] = [];
@@ -187,6 +189,22 @@ export function getActiveScaleId(): string {
 }
 
 /**
+ * Sets master output volume (0..1), clamped safely. No UI slider yet (ships in B1).
+ */
+export function setMasterVolume(gain: number): number {
+  const clamped = clamp01(Number.isFinite(gain) ? gain : CONFIG.audio.masterGainDefault);
+  currentMasterVolume = clamped;
+  if (masterGain && ctx) {
+    masterGain.gain.setTargetAtTime(clamped, ctx.currentTime, 0.015);
+  }
+  return currentMasterVolume;
+}
+
+export function getMasterVolume(): number {
+  return currentMasterVolume;
+}
+
+/**
  * Calculates musical note frequency for a given normalized horizontal coordinate (0..1).
  */
 export function getFrequencyForX(xNorm: number): number {
@@ -209,8 +227,9 @@ export function playPing(
   y: number,
   width: number,
   height: number,
-  speed: number,
+  normalizedSpeed: number | null,
   volumeMultiplier = 1.0,
+  isDrag = false,
 ): PingResult | null {
   const audioCtx = ensureCtx();
   if (!audioCtx) return null;
@@ -223,11 +242,14 @@ export function playPing(
   const cutoff = lerp(CONFIG.audio.cutoffTopHz, CONFIG.audio.cutoffBottomHz, yN);
   const reverbWet = lerp(CONFIG.audio.reverbWetTop, CONFIG.audio.reverbWetBottom, yN);
 
-  const rawVol = speedToVolume(
-    speed,
+  const rawVol = velocityToVolume(
+    normalizedSpeed,
+    isDrag,
     CONFIG.audio.volumeMin,
+    CONFIG.audio.volumeDefault,
     CONFIG.audio.volumeMax,
-    CONFIG.audio.speedScale,
+    CONFIG.audio.dragSpeedFloor,
+    CONFIG.audio.dragSpeedCeiling,
   );
   const volume = rawVol * volumeMultiplier;
 
@@ -244,17 +266,15 @@ export function playPing(
     releaseS: CONFIG.audio.releaseS,
   });
 
-  const baseLatencyMs = (audioCtx.baseLatency || 0) * 1000;
-  const outputLatencyMs =
-    ((audioCtx as unknown as { outputLatency?: number }).outputLatency || 0) * 1000;
-  const schedulingDelayMs = Math.max(0, targetTime - now) * 1000;
+  const { baseLatencyMs, outputLatencyMs } = getAudioLatencies();
+  const schedulingDelayMs = Math.round(Math.max(0, targetTime - now) * 10000) / 10;
 
   return {
     freq,
     scheduledTime: targetTime,
-    schedulingDelayMs: Math.round(schedulingDelayMs * 10) / 10,
-    baseLatencyMs: Math.round(baseLatencyMs * 10) / 10,
-    outputLatencyMs: Math.round(outputLatencyMs * 10) / 10,
+    schedulingDelayMs,
+    baseLatencyMs,
+    outputLatencyMs,
   };
 }
 
@@ -405,13 +425,24 @@ function notifyAudioState(): void {
   audioStateListener?.(showOff, ctx.state);
 }
 
+function isDocHidden(): boolean {
+  return typeof document !== "undefined" && document.hidden;
+}
+
+function syncOrResumeCtx(audioCtx: AudioContext, isHidden: boolean): void {
+  if (shouldResumeAudio(audioCtx.state, isHidden)) {
+    void resumeIfNeeded(audioCtx, isHidden, applyPlaybackAudioSession);
+  } else {
+    notifyAudioState();
+  }
+}
+
 /**
  * Shared visibility & gesture lifecycle handler.
  * F6 (suspend-when-hidden) will hook into the document.hidden branch here.
  */
 function handleAudioLifecycleEvent(event?: Event): void {
-  const isHidden = typeof document !== "undefined" && document.hidden;
-  if (isHidden) {
+  if (isDocHidden()) {
     // Reserved for F6: suspend-when-hidden
     notifyAudioState();
     return;
@@ -419,17 +450,11 @@ function handleAudioLifecycleEvent(event?: Event): void {
 
   const isUserGesture = event?.type === "pointerup" || event?.type === "click";
   if (!ctx) {
-    if (isUserGesture) {
-      ensureCtx();
-    }
+    if (isUserGesture) ensureCtx();
     return;
   }
 
-  if (shouldResumeAudio(ctx.state, false)) {
-    void resumeIfNeeded(ctx, false, applyPlaybackAudioSession);
-  } else {
-    notifyAudioState();
-  }
+  syncOrResumeCtx(ctx, false);
 }
 
 function ensureCtx(): AudioContext | null {
@@ -454,12 +479,7 @@ function ensureCtx(): AudioContext | null {
     }
   }
 
-  const isHidden = typeof document !== "undefined" && document.hidden;
-  if (shouldResumeAudio(ctx.state, isHidden)) {
-    void resumeIfNeeded(ctx, isHidden, applyPlaybackAudioSession);
-  } else {
-    notifyAudioState();
-  }
+  syncOrResumeCtx(ctx, isDocHidden());
   return ctx;
 }
 
@@ -484,6 +504,10 @@ function buildMasterGraph(audioCtx: AudioContext): void {
   masterLP.frequency.value = CONFIG.audio.masterLpFreq;
   masterLP.Q.value = 0.5;
 
+  // Master volume gain stage (placed before protective limiter)
+  masterGain = audioCtx.createGain();
+  masterGain.gain.value = currentMasterVolume;
+
   // Near-brick-wall limiter to protect ears during dense overlapping play
   limiter = audioCtx.createDynamicsCompressor();
   limiter.threshold.value = CONFIG.audio.limiterThresholdDb;
@@ -495,7 +519,8 @@ function buildMasterGraph(audioCtx: AudioContext): void {
   reverb.connect(reverbReturn);
   reverbReturn.connect(masterBus);
   masterBus.connect(masterLP);
-  masterLP.connect(limiter);
+  masterLP.connect(masterGain);
+  masterGain.connect(limiter);
   limiter.connect(audioCtx.destination);
 }
 
@@ -585,14 +610,12 @@ function buildAndPlayVoice(
 }
 
 function disconnectVoiceNodes(n: VoiceNodes): void {
-  try { n.osc1.disconnect(); } catch {}
-  try { n.osc2.disconnect(); } catch {}
-  try { n.osc2Atten.disconnect(); } catch {}
-  try { n.mixGain.disconnect(); } catch {}
-  try { n.envGain.disconnect(); } catch {}
-  try { n.voiceLP.disconnect(); } catch {}
-  try { n.dryGain.disconnect(); } catch {}
-  try { n.sendGain.disconnect(); } catch {}
+  const list: AudioNode[] = [
+    n.osc1, n.osc2, n.osc2Atten, n.mixGain, n.envGain, n.voiceLP, n.dryGain, n.sendGain,
+  ];
+  for (const node of list) {
+    try { node.disconnect(); } catch {}
+  }
 }
 
 function acquireVoice(): Voice {
