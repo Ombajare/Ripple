@@ -105,6 +105,12 @@ export const CONFIG = {
     lowDetailFireflyCount: 6,
     /** Maximum devicePixelRatio while eco / low-detail mode is active. */
     ecoMaxDpr: 1.5,
+    /** Exit eco mode when smoothed frame time stays at or below this threshold (ms). */
+    recoveryFrameTimeThresholdMs: 18,
+    /** Continuous duration (ms) below recovery threshold required to exit eco mode. */
+    recoveryDurationThresholdMs: 3_000,
+    /** Minimum cooldown (ms) between eco-mode transitions to prevent flapping. */
+    transitionCooldownMs: 5_000,
   },
 
   // ─── Audio Synthesis Engine ───────────────────────────────────────────────

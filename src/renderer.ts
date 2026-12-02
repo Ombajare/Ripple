@@ -17,6 +17,7 @@ import { CONFIG } from "./config.js";
 import { playInterferenceReward, getFrequencyForX } from "./audio.js";
 import { computeRingAlpha, easeOutQuart } from "./logic/ring.js";
 import { getEffectiveDpr } from "./logic/coordinates.js";
+import { createEcoState, stepEcoState } from "./logic/performanceState.js";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -73,9 +74,7 @@ let userMotionPref: MotionPreference = "auto";
 let osReducedMotion = false;
 
 // Performance adaptation
-let slowFrameDurationMs = 0;
-let isLowDetailMode = false;
-let smoothedFrameTime = 16.6;
+const ecoState = createEcoState();
 
 // Idle tracking
 let lastUserInputTimeMs = performance.now();
@@ -175,8 +174,8 @@ export function isReducedMotionActive(): boolean {
  */
 export function getPerformanceState(): { isLowDetail: boolean; frameTimeMs: number } {
   return {
-    isLowDetail: isLowDetailMode,
-    frameTimeMs: Math.round(smoothedFrameTime * 10) / 10,
+    isLowDetail: ecoState.isLowDetailMode,
+    frameTimeMs: Math.round(ecoState.smoothedFrameTime * 10) / 10,
   };
 }
 
@@ -189,16 +188,6 @@ export function getLiveRingCount(): number {
     if (rings[i]!.alive) count++;
   }
   return count;
-}
-
-/**
- * Returns instantaneous and smoothed frame time in ms.
- */
-export function getFrameTimeMetrics(): { frameTimeMs: number; smoothedFrameTimeMs: number } {
-  return {
-    frameTimeMs: Math.round(slowFrameDurationMs > 0 ? smoothedFrameTime : smoothedFrameTime * 10) / 10,
-    smoothedFrameTimeMs: Math.round(smoothedFrameTime * 10) / 10,
-  };
 }
 
 /**
@@ -312,7 +301,7 @@ function initFireflies(): void {
 function getDpr(): number {
   return getEffectiveDpr(
     window.devicePixelRatio || 1,
-    isLowDetailMode,
+    ecoState.isLowDetailMode,
     CONFIG.renderer.maxDpr,
     CONFIG.performance.ecoMaxDpr,
     CONFIG.renderer.dprCapEnabled,
@@ -384,21 +373,7 @@ function render(now: number): void {
   const dtMs = Math.min(100, Math.max(1, now - _lastTime));
   _lastTime = now;
 
-  smoothedFrameTime = smoothedFrameTime * 0.9 + dtMs * 0.1;
-
-  const prevEcoMode = isLowDetailMode;
-  if (dtMs > CONFIG.performance.frameTimeThresholdMs) {
-    slowFrameDurationMs += dtMs;
-    if (slowFrameDurationMs >= CONFIG.performance.slowDurationThresholdMs) {
-      isLowDetailMode = true;
-    }
-  } else {
-    slowFrameDurationMs = Math.max(0, slowFrameDurationMs - dtMs * 0.4);
-    if (slowFrameDurationMs === 0 && smoothedFrameTime < 16) {
-      isLowDetailMode = false;
-    }
-  }
-  if (isLowDetailMode !== prevEcoMode) {
+  if (stepEcoState(ecoState, dtMs, now, CONFIG.performance)) {
     resizeCanvas();
   }
 
@@ -531,7 +506,7 @@ function spawnShimmerAtIntersection(
 
   const avgHue = (rA.hue + rB.hue) * 0.5;
   const particlesPerPoint = Math.floor(
-    (isLowDetailMode ? 4 : CONFIG.interference.shimmerParticleCount) / 2,
+    (ecoState.isLowDetailMode ? 4 : CONFIG.interference.shimmerParticleCount) / 2,
   );
 
   for (const pt of points) {
@@ -566,7 +541,7 @@ function renderRings(ctx: CanvasRenderingContext2D, now: number, dpr: number): v
   const configuredGlowLayers = isV2
     ? CONFIG.renderer.v2GlowLayers
     : CONFIG.renderer.standardGlowLayers;
-  const maxGlowLayers = isLowDetailMode
+  const maxGlowLayers = ecoState.isLowDetailMode
     ? CONFIG.performance.lowDetailGlowLayers
     : configuredGlowLayers;
   const coreAlphaScale = isV2 ? CONFIG.renderer.v2CoreAlphaScale : 1;
@@ -649,7 +624,7 @@ function renderFireflies(
   const dtS = dtMs / 1000;
   const reducedMotion = isReducedMotionActive();
 
-  const count = isLowDetailMode
+  const count = ecoState.isLowDetailMode
     ? CONFIG.performance.lowDetailFireflyCount
     : CONFIG.idle.fireflyCount;
 
