@@ -18,6 +18,7 @@ export interface RippleSettings {
   magneticTiming: boolean;
   motionPreference: MotionPreference;
   masterVolume: number;
+  muted: boolean;
 }
 
 export interface StorageLike {
@@ -34,6 +35,7 @@ export function getDefaultSettings(): RippleSettings {
     magneticTiming: CONFIG.timing.magneticEnabledDefault,
     motionPreference: "auto",
     masterVolume: CONFIG.audio.masterGainDefault,
+    muted: false,
   };
 }
 
@@ -71,12 +73,15 @@ function sanitizeSettings(raw: unknown): RippleSettings {
       ? Math.max(0, Math.min(1, rawVol))
       : defaults.masterVolume;
 
+  const muted = typeof obj.muted === "boolean" ? obj.muted : defaults.muted;
+
   return {
     schemaVersion: 1,
     scaleId,
     magneticTiming,
     motionPreference,
     masterVolume,
+    muted,
   };
 }
 

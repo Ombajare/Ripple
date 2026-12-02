@@ -43,6 +43,7 @@ describe("Task B3 — versioned settings persistence & private-mode fallback", (
       magneticTiming: false,
       motionPreference: "reduced",
       masterVolume: 0.45,
+      muted: false,
     });
   });
 
