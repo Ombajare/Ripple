@@ -11,6 +11,8 @@
  * • First-run sound notice ("Tap anywhere. Sound on.") dismissed on first tap.
  * • Offline PWA service worker registration.
  * • Settings HUD for magnetic timing, motion modes, scales, and debug panel.
+ * • Kids Edition (default; `?kids=0` for the original): cartoon characters with their own
+ *   instruments, surprise sounds, parent area and bedtime timer — loaded lazily (kids.ts).
  */
 
 import {
@@ -19,6 +21,7 @@ import {
   startLoop,
   reportUserInput,
   setMotionPreference,
+  setPondColor,
 } from "./renderer.js";
 import { attachInput } from "./input.js";
 import {
@@ -36,10 +39,16 @@ import { loadSettings } from "./settings.js";
 import { setupHUD } from "./hud.js";
 import { createLazySubsystems } from "./lazySubsystems.js";
 import { CONFIG } from "./config.js";
+import { kidsStartVolume, resolveKidsMode } from "./logic/kidsMode.js";
+import { loadKidsSettings } from "./kidsSettings.js";
+import type { KidsController } from "./kids.js";
 
 function main(): void {
   const canvas = document.getElementById("canvas") as HTMLCanvasElement | null;
   if (!canvas) throw new Error("Missing #canvas element");
+
+  const kidsOn = resolveKidsMode(window.location.search, CONFIG.kids.enabledByDefault);
+  document.documentElement.classList.toggle("kids", kidsOn);
 
   // ── 1. Initialise subsystems ──────────────────────────────────────────────
   initRenderer(canvas, (rx: number, ry: number) => {
@@ -47,11 +56,32 @@ function main(): void {
     playPing(rx, ry, canvas.width, canvas.height, 0, CONFIG.idle.autoRippleVolumeFactor);
   });
 
+  // Paint the day pond straight away so kids never see a black flash while kids.js loads.
+  if (kidsOn && loadKidsSettings().pond === "day") setPondColor(...CONFIG.kids.pondDayRgb);
+
   const settings = loadSettings();
   setScale(settings.scaleId);
   setMagneticTiming(settings.magneticTiming);
   setMotionPreference(settings.motionPreference);
-  setMasterVolume(settings.muted ? 0 : settings.masterVolume);
+  setMasterVolume(
+    settings.muted
+      ? 0
+      : kidsOn
+        ? kidsStartVolume(settings.masterVolume, CONFIG.kids.maxStartVolume)
+        : settings.masterVolume,
+  );
+
+  // Kids Edition loads in the background; until it is ready, taps use the soft base note.
+  let kids: KidsController | null = null;
+  if (kidsOn) {
+    void import("./kids.js")
+      .then((mod) => {
+        kids = mod.initKids(canvas);
+      })
+      .catch(() => {
+        /* offline first load etc. — the original experience keeps working */
+      });
+  }
 
   const badgeSoundOff = document.getElementById("badge-sound-off");
   const cleanupAudio = initAudio((isSoundOffVisible: boolean) => {
@@ -100,7 +130,9 @@ function main(): void {
       }
 
       // Trigger audio note (quantized if magnetic timing is active)
-      const ping = playPing(x, y, canvas.width, canvas.height, speed, 1.0, isDrag);
+      const ping =
+        kids?.onTap(x, y, speed, isDrag, canvas.width, canvas.height) ??
+        playPing(x, y, canvas.width, canvas.height, speed, 1.0, isDrag);
 
       // Visual spawn is synchronous for instant feedback
       spawnRing(x, y, ping ? ping.freq : undefined);
@@ -115,6 +147,8 @@ function main(): void {
       // 3-finger tap or keyboard shortcut triggers hidden debug panel
       subsystems.toggleDebugPanel();
     },
+    // Toddler palms must never open the debug panel; small hands often drag with several fingers.
+    { debugGestures: !kidsOn, multiPointerDrag: kidsOn },
   );
 
   // ── 3. Start render loop ──────────────────────────────────────────────────
@@ -146,6 +180,7 @@ function main(): void {
       unsubCrossed();
       unsubEco();
       cleanupAudio();
+      (kids as KidsController | null)?.dispose();
     });
   }
 }

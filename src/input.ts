@@ -43,6 +43,13 @@ export type TapCallback = (
 export type ActivityCallback = () => void;
 export type ThreeFingerTapCallback = () => void;
 
+export interface InputOptions {
+  /** 3-finger tap and keyboard shortcuts toggle the debug panel (default true). */
+  debugGestures?: boolean;
+  /** Drags keep spawning while several fingers are down (default false). */
+  multiPointerDrag?: boolean;
+}
+
 // ─── Speed tracker ────────────────────────────────────────────────────────────
 
 const moveHistory = new Map<number, PointerSample[]>();
@@ -70,7 +77,10 @@ export function attachInput(
   onTap: TapCallback,
   onActivity?: ActivityCallback,
   onThreeFingerTap?: ThreeFingerTapCallback,
+  options: InputOptions = {},
 ): () => void {
+  const debugGestures = options.debugGestures ?? true;
+  const multiPointerDrag = options.multiPointerDrag ?? false;
   const dpr = (): number => window.devicePixelRatio || 1;
   const activePointers = new Set<number>();
   let threeFingerTriggered = false;
@@ -98,7 +108,7 @@ export function attachInput(
     activePointers.add(e.pointerId);
 
     // Single trigger for 3-finger gesture per touch sequence
-    if (!threeFingerTriggered && isThreeFingerCount(activePointers.size)) {
+    if (debugGestures && !threeFingerTriggered && isThreeFingerCount(activePointers.size)) {
       threeFingerTriggered = true;
       onThreeFingerTap?.();
     }
@@ -116,7 +126,11 @@ export function attachInput(
     if (e.target !== canvas) return;
     onActivity?.();
 
-    if (!activePointers.has(e.pointerId) || activePointers.size !== 1 || threeFingerTriggered) {
+    if (
+      !activePointers.has(e.pointerId) ||
+      (!multiPointerDrag && activePointers.size !== 1) ||
+      threeFingerTriggered
+    ) {
       return;
     }
 
@@ -157,7 +171,7 @@ export function attachInput(
   }
 
   function handleKeyDown(e: KeyboardEvent): void {
-    if (isEditableTarget(e.target)) return;
+    if (!debugGestures || isEditableTarget(e.target)) return;
     // Desktop convenience shortcut: Backquote (`) or Shift+D toggles debug
     if (isDebugKeyShortcut(e.code, e.shiftKey)) {
       onThreeFingerTap?.();

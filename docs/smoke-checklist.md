@@ -1,6 +1,6 @@
 # Ripple Desktop 5-Minute Smoke Checklist
 
-Run `pnpm dev` and open `http://localhost:5173` in a desktop browser (with audio unmuted).
+Run `pnpm dev` and open `http://localhost:5173/?kids=0` in a desktop browser (with audio unmuted). Items 1–6 describe the original (non-kids) experience, so they use `?kids=0`; the Kids Edition has its own section 7 at the end.
 
 1. **First-Run Notice & First Tap**
    - [ ] Centered `"Tap anywhere. Sound on."` notice is visible on load.
@@ -35,3 +35,17 @@ Run `pnpm dev` and open `http://localhost:5173` in a desktop browser (with audio
    - [ ] Tap on the canvas, then press `Shift+T` (or wait 2 minutes for the `📋 Complete Feel Test` button).
    - [ ] Type a Tester ID, pick `smiled` / `said one more` / `neither`, type notes in the textarea (including spaces, uppercase `D`, or backtick `` ` ``), and click **Save Record**.
    - [ ] Click **CSV Export** and verify the `.csv` file downloads with the submitted row.
+
+7. **Kids Edition (default mode, `http://localhost:5173/`)** — test on a real phone too
+   - [ ] On load there is **no text**: a hopping frog with an expanding ring is centred. The first tap makes it fade away.
+   - [ ] Each tap shows a cartoon character at the finger and plays that character's instrument (frog = xylophone, duck = kazoo, fish = marimba, turtle = drum, ladybug = glockenspiel, butterfly = music box). Left/right still changes pitch.
+   - [ ] Mash the screen with a whole hand: sound stays pleasant (at most ~3 character sounds per second), nothing is shrill or painfully loud, and at most 5 characters are on screen.
+   - [ ] Within roughly 5–9 taps one character flips and a silly sound plays (slide whistle, trombone wah, bike horn, squeak or boing).
+   - [ ] Three fingers (or a palm) never open the debug panel; `` ` `` and `Shift+D` do nothing.
+   - [ ] There is no visible Settings button. Press and hold the gear (top-right): the ring fills over 3 s, then settings open. A quick tap does nothing. Settings close again after the popover is closed.
+   - [ ] Settings: switch **Pond** Day/Night (background changes at once) and choose **Bedtime timer**. Reload: both choices stay.
+   - [ ] Leave the screen alone for ~6 s: a character peeks out every few seconds, with larger fireflies and three tiny butterflies drifting.
+   - [ ] Set Bedtime to 10 min, play once, wait: the pond dims and the volume fades for ~25 s, then a sleeping turtle appears and touching the screen does nothing. Press and hold the gear for 3 s: the pond wakes and the timer restarts.
+   - [ ] Set **Gentle motion** to Reduced: characters fade in without bouncing, flipping or tilting, and butterflies stop drifting.
+   - [ ] Offline: load once online, switch the network off, reload: characters still appear.
+   - [ ] `/?kids=0` still shows the original experience (dark pond, notice text, Settings button).

@@ -88,6 +88,13 @@ let onAutoRippleCallback: ((x: number, y: number) => void) | null = null;
 // Flash safety tracker
 const flashTimestamps: number[] = [];
 
+// Kids Edition tunables (defaults reproduce the original look exactly)
+let pondRgb = "0,0,0";
+let idleTimeoutMs: number = CONFIG.idle.timeoutMs;
+let autoRippleMinMs: number = CONFIG.idle.autoRippleMinIntervalMs;
+let autoRippleMaxMs: number = CONFIG.idle.autoRippleMaxIntervalMs;
+let fireflyScale = 1;
+
 // ─── Pools & Collections ──────────────────────────────────────────────────────
 
 const rings: Ring[] = Array.from({ length: CONFIG.renderer.maxRings }, (_, idx) => ({
@@ -162,6 +169,32 @@ export function initRenderer(
  */
 export function reportUserInput(): void {
   lastUserInputTimeMs = performance.now();
+}
+
+/**
+ * Pond (background) colour used by the trail-fade overlay. Defaults to black.
+ */
+export function setPondColor(r: number, g: number, b: number): void {
+  pondRgb = `${r | 0},${g | 0},${b | 0}`;
+  if (_ctx && _canvas) {
+    _ctx.globalCompositeOperation = "source-over";
+    _ctx.fillStyle = `rgb(${pondRgb})`;
+    _ctx.fillRect(0, 0, _canvas.width, _canvas.height);
+  }
+}
+
+/**
+ * Idle behaviour tuning (Kids Edition wakes the pond sooner and more often).
+ */
+export function setIdleConfig(timeoutMs: number, minIntervalMs: number, maxIntervalMs: number): void {
+  idleTimeoutMs = timeoutMs;
+  autoRippleMinMs = minIntervalMs;
+  autoRippleMaxMs = Math.max(minIntervalMs, maxIntervalMs);
+}
+
+/** Scale the drifting fireflies (and their glow) for small eyes. */
+export function setFireflyScale(scale: number): void {
+  fireflyScale = Math.max(0.5, Math.min(4, scale));
 }
 
 /**
@@ -438,17 +471,14 @@ function render(now: number): void {
 
   // ── Idle automatic ripple check ───────────────────────────────────────────
   const idleElapsed = now - lastUserInputTimeMs;
-  if (idleElapsed > CONFIG.idle.timeoutMs) {
+  if (idleElapsed > idleTimeoutMs) {
     if (now >= nextAutoRippleTimeMs) {
       const rx = (0.15 + Math.random() * 0.7) * _canvas.width;
       const ry = (0.15 + Math.random() * 0.7) * _canvas.height;
       spawnRing(rx, ry, undefined, true);
       onAutoRippleCallback?.(rx, ry);
 
-      const interval =
-        CONFIG.idle.autoRippleMinIntervalMs +
-        Math.random() *
-          (CONFIG.idle.autoRippleMaxIntervalMs - CONFIG.idle.autoRippleMinIntervalMs);
+      const interval = autoRippleMinMs + Math.random() * (autoRippleMaxMs - autoRippleMinMs);
       nextAutoRippleTimeMs = now + interval;
     }
   }
@@ -459,7 +489,7 @@ function render(now: number): void {
       ? CONFIG.renderer.fadeAlphaV2
       : CONFIG.renderer.fadeAlpha;
   ctx.globalCompositeOperation = "source-over";
-  ctx.fillStyle = `rgba(0,0,0,${fadeAlpha})`;
+  ctx.fillStyle = `rgba(${pondRgb},${fadeAlpha})`;
   ctx.fillRect(0, 0, _canvas.width, _canvas.height);
 
   // ── 2. Additive blending pass ─────────────────────────────────────────────
@@ -701,8 +731,8 @@ function renderFireflies(
 
     if (pulseAlpha <= 0.05) continue;
 
-    const r = f.radius * dpr;
-    const glowR = CONFIG.idle.fireflyGlowRadiusPx * dpr;
+    const r = f.radius * dpr * fireflyScale;
+    const glowR = CONFIG.idle.fireflyGlowRadiusPx * dpr * fireflyScale;
 
     // Soft outer glow aura
     ctx.beginPath();

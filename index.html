@@ -14,6 +14,13 @@
     <link rel="apple-touch-icon" href="/icon.svg" />
     
     <title>Ripple</title>
+    <script>
+      /* Kids Edition is the default; ?kids=0 restores the original. Mirrors CONFIG.kids.enabledByDefault. */
+      try {
+        var k = new URLSearchParams(location.search).get("kids");
+        if (k !== "0" && k !== "false") document.documentElement.classList.add("kids");
+      } catch (e) {}
+    </script>
     <style>
       /* Reset & full-screen dark canvas */
       *, *::before, *::after {
@@ -272,6 +279,146 @@
         color: #ffffff;
         font-weight: 600;
       }
+
+      /* ───────── Kids Edition (ages 1–4) ───────── */
+      .kids-only { display: none; }
+      html.kids .kids-only { display: flex; }
+
+      /* Settings stay behind the parent area (press and hold) */
+      html.kids #btn-settings { display: none; }
+      html.kids.parent-open #btn-settings { display: inline-flex; }
+
+      /* No reading needed: a hopping frog and an expanding ring say "tap me" */
+      .notice-frog { display: none; }
+      html.kids .notice-text { display: none; }
+      html.kids #first-run-notice {
+        background: none;
+        border: none;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+        padding: 0;
+      }
+      html.kids .notice-frog {
+        display: block;
+        width: clamp(130px, 30vmin, 240px);
+        height: auto;
+        animation: frogHop 1.7s ease-in-out infinite;
+      }
+      html.kids #first-run-notice::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        margin: auto;
+        width: clamp(130px, 30vmin, 240px);
+        height: clamp(130px, 30vmin, 240px);
+        border-radius: 50%;
+        border: 4px solid rgba(255, 255, 255, 0.55);
+        animation: noticeRing 1.7s ease-out infinite;
+      }
+      @keyframes frogHop {
+        0%, 100% { transform: translateY(0) scale(1, 1); }
+        45% { transform: translateY(-12%) scale(0.97, 1.05); }
+        60% { transform: translateY(0) scale(1.05, 0.95); }
+      }
+      @keyframes noticeRing {
+        0% { transform: scale(0.7); opacity: 0.8; }
+        100% { transform: scale(1.7); opacity: 0; }
+      }
+
+      /* Parent area: small, quiet, needs a 3-second press and hold */
+      #parent-zone {
+        display: none;
+        position: fixed;
+        top: calc(10px + env(safe-area-inset-top, 0px));
+        right: calc(10px + env(safe-area-inset-right, 0px));
+        width: 56px;
+        height: 56px;
+        padding: 0;
+        z-index: 12;
+        align-items: center;
+        justify-content: center;
+        border: none;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.12);
+        color: rgba(255, 255, 255, 0.7);
+        opacity: 0.6;
+        cursor: pointer;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+      }
+      html.kids #parent-zone { display: flex; }
+      html.kids.parent-open #parent-zone { display: none; }
+      #parent-zone svg { width: 44px; height: 44px; pointer-events: none; }
+      #pz-progress {
+        transform: rotate(-90deg);
+        transform-origin: 22px 22px;
+        stroke-dasharray: 119.4;
+        stroke-dashoffset: 119.4;
+      }
+
+      /* Bedtime: the pond dims, then sleeps until a grown-up wakes it */
+      #sleep-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 11;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 1s linear;
+        background:
+          radial-gradient(2px 2px at 18% 24%, #fff, transparent),
+          radial-gradient(2px 2px at 78% 18%, #fff, transparent),
+          radial-gradient(3px 3px at 64% 40%, #dbe7ff, transparent),
+          radial-gradient(2px 2px at 30% 62%, #fff, transparent),
+          radial-gradient(2px 2px at 86% 70%, #dbe7ff, transparent),
+          radial-gradient(3px 3px at 12% 82%, #fff, transparent),
+          radial-gradient(ellipse at 50% 35%, #1b2a6b 0%, #0a1230 72%);
+      }
+      #sleep-overlay.asleep { pointer-events: auto; }
+      .sleep-scene { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3vmin; }
+      .sleep-moon { width: 20vmin; height: 20vmin; }
+      .sleep-turtle { width: 34vmin; height: auto; animation: breathe 4.2s ease-in-out infinite; }
+      .sleep-z {
+        position: absolute;
+        right: -6vmin;
+        bottom: 26vmin;
+        color: #cfe0ff;
+        font-weight: 700;
+        font-size: 7vmin;
+        opacity: 0;
+        animation: floatZ 4s ease-in infinite;
+      }
+      .sleep-z.z2 { right: -12vmin; bottom: 32vmin; font-size: 5.5vmin; animation-delay: 1.3s; }
+      .sleep-z.z3 { right: -17vmin; bottom: 37vmin; font-size: 4vmin; animation-delay: 2.6s; }
+      #sleep-overlay.still .sleep-turtle,
+      #sleep-overlay.still .sleep-z { animation: none; }
+      #sleep-overlay.still .sleep-z { opacity: 0.7; }
+      @keyframes breathe {
+        0%, 100% { transform: scale(1); }
+        50% { transform: scale(1.04); }
+      }
+      @keyframes floatZ {
+        0% { opacity: 0; transform: translateY(0); }
+        25% { opacity: 0.85; }
+        100% { opacity: 0; transform: translateY(-9vmin); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html.kids .notice-frog,
+        html.kids #first-run-notice::before,
+        .sleep-turtle,
+        .sleep-z { animation: none; }
+        .sleep-z { opacity: 0.7; }
+      }
+
+      .kids-note {
+        font-size: 14px;
+        line-height: 1.4;
+        color: #cbd5e1;
+      }
     </style>
   </head>
   <body>
@@ -283,7 +430,28 @@
 
     <!-- First-run screen sound notice -->
     <div id="first-run-notice">
-      <span>Tap anywhere. Sound on.</span>
+      <span class="notice-text">Tap anywhere. Sound on.</span>
+      <img class="notice-frog" src="/characters/frog.svg" alt="" width="200" height="200" />
+    </div>
+
+    <!-- Kids Edition: parent area (press and hold 3 s) and bedtime screen -->
+    <button id="parent-zone" type="button" aria-label="For grown-ups: press and hold for 3 seconds to open settings">
+      <svg viewBox="0 0 44 44" aria-hidden="true">
+        <circle cx="22" cy="22" r="19" fill="none" stroke="rgba(255,255,255,0.25)" stroke-width="3" />
+        <circle id="pz-progress" cx="22" cy="22" r="19" fill="none" stroke="#7dd3fc" stroke-width="3.5" stroke-linecap="round" />
+        <circle cx="22" cy="22" r="5" fill="none" stroke="currentColor" stroke-width="2.4" />
+        <path d="M22 11.5v4M22 28.5v4M11.5 22h4M28.5 22h4M14.6 14.6l2.8 2.8M26.6 26.6l2.8 2.8M14.6 29.4l2.8-2.8M26.6 17.4l2.8-2.8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+      </svg>
+    </button>
+
+    <div id="sleep-overlay" aria-hidden="true" hidden>
+      <div class="sleep-scene">
+        <svg class="sleep-moon" viewBox="0 0 120 120">
+          <path d="M78 14a48 48 0 1 0 28 76A40 40 0 0 1 78 14z" fill="#FFE9A8" />
+        </svg>
+        <img class="sleep-turtle" src="/characters/turtle.svg" alt="" width="200" height="200" />
+        <span class="sleep-z">z</span><span class="sleep-z z2">z</span><span class="sleep-z z3">z</span>
+      </div>
     </div>
 
     <!-- Settings & Status HUD -->
@@ -343,6 +511,25 @@
             <button type="button" class="choice-btn" data-motion="standard">Full</button>
           </div>
         </div>
+
+        <div class="setting-group kids-only">
+          <div class="setting-label">Pond</div>
+          <div id="group-pond" class="choice-row">
+            <button type="button" class="choice-btn" data-pond="day">Day</button>
+            <button type="button" class="choice-btn" data-pond="night">Night</button>
+          </div>
+        </div>
+
+        <div class="setting-group kids-only">
+          <div class="setting-label">Bedtime timer</div>
+          <div id="group-sleep" class="choice-row">
+            <button type="button" class="choice-btn" data-sleep="0">Off</button>
+            <button type="button" class="choice-btn" data-sleep="10">10 min</button>
+            <button type="button" class="choice-btn" data-sleep="20">20 min</button>
+          </div>
+        </div>
+
+        <p class="kids-note kids-only">No sound on an iPhone? Switch off Silent mode (the side switch) and turn the volume up.</p>
       </div>
     </div>
 

@@ -2,13 +2,20 @@
  * Service Worker for Ripple — Offline App Shell Cache.
  */
 
-const CACHE_NAME = "ripple-shell-v2";
+const CACHE_NAME = "ripple-shell-v3";
 
 const PRECACHE_ASSETS = [
   "/",
   "/index.html",
   "/manifest.webmanifest",
   "/icon.svg",
+  // Kids Edition characters (small SVGs) so the pond works offline from the very first visit
+  "/characters/frog.svg",
+  "/characters/duck.svg",
+  "/characters/fish.svg",
+  "/characters/turtle.svg",
+  "/characters/ladybug.svg",
+  "/characters/butterfly.svg",
 ];
 
 // Precache app shell on install

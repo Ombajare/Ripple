@@ -32,6 +32,21 @@ pnpm preview        # → http://localhost:4173
 
 ---
 
+## Kids Edition (ages 1–4)
+
+Kids mode is **on by default**. Open `/?kids=0` for the original dark-pond experience (handy for development); `/?kids=1` forces kids mode on.
+
+- **Cartoon characters** — frog, duck, fish, turtle, ladybug and butterfly pop up where a child taps. They are plain SVG files in `public/characters/`, drawn on their own overlay canvas (`src/characters.ts`) so the pond's trail-fade never smears them. Swap in better art by replacing the files and keeping the same names.
+- **Instruments, not animal noises** — each character always plays the same instrument (frog = xylophone, duck = kazoo, fish = marimba, turtle = drum, ladybug = glockenspiel, butterfly = music box). Pitch still follows the tap position, so every sound is in key. All voices are synthesised in `src/instruments.ts`; there are still zero audio files.
+- **Surprises** — every 5–9 taps the character does a flip and a silly sound plays (slide whistle, trombone wah, bike horn, squeak or boing).
+- **Gentle by design** — character sounds are limited to 3 per second (extra taps fall back to the soft base note), start volume is capped at 60%, the master low-pass is lowered to 6 kHz, and every instrument is kept under a 4.2 kHz ceiling (tests enforce this for every scale).
+- **Toddler-proof input** — the 3-finger debug gesture and keyboard shortcuts are off, and drags keep working with several fingers down.
+- **Parent area** — press and hold the small gear in the top-right corner for 3 seconds to open settings: volume, scale, pond (Day/Night) and a **bedtime timer** (Off / 10 / 20 min). When time is up the pond dims, the volume fades, then the pond sleeps until a parent holds the gear to wake it. (A hold is a light gate, not a security lock.)
+- **Idle** — after 6 seconds without touches a character peeks out, and the fireflies are larger.
+- **Tuning** — everything lives in `CONFIG.kids` in `src/config.ts`.
+
+---
+
 ## Features
 
 ### 1. First-Run Screen & Sound Notice

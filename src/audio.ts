@@ -76,6 +76,7 @@ let ecoIrBuffer: AudioBuffer | null = null;
 let audioEcoMode = false;
 let irTimer: number | null = null;
 let currentMasterVolume: number = CONFIG.audio.masterGainDefault;
+let masterLpHz: number = CONFIG.audio.masterLpFreq;
 
 const pool: Voice[] = [];
 const noteQueue: QueuedNote[] = [];
@@ -225,6 +226,38 @@ export function setMasterVolume(gain: number): number {
 
 export function getMasterVolume(): number {
   return currentMasterVolume;
+}
+
+/**
+ * Sets the master low-pass ceiling in Hz (Kids Edition lowers it to keep sound soft).
+ */
+export function setMasterLowpass(hz: number): void {
+  if (!Number.isFinite(hz) || hz < 500) return;
+  masterLpHz = hz;
+  if (masterLP && ctx) masterLP.frequency.setTargetAtTime(hz, ctx.currentTime, 0.02);
+}
+
+/** Shared audio graph handles for lazily-loaded instrument voices (Kids Edition). */
+export interface InstrumentBus {
+  ctx: AudioContext;
+  /** Dry input of the master chain (low-pass → gain → limiter). */
+  out: AudioNode;
+  /** Reverb send input. */
+  send: AudioNode;
+  /** Start time: magnetic-grid snapped when rhythm assist is on, otherwise now. */
+  startTime: number;
+}
+
+export function getInstrumentBus(): InstrumentBus | null {
+  const audioCtx = ensureCtx();
+  if (!audioCtx || !masterBus || !reverb) return null;
+  const now = audioCtx.currentTime;
+  return {
+    ctx: audioCtx,
+    out: masterBus,
+    send: reverb,
+    startTime: findMagneticGridTime(now) ?? now,
+  };
 }
 
 /**
@@ -552,7 +585,7 @@ function buildMasterGraph(audioCtx: AudioContext): void {
   // Gentle high-frequency roll-off
   masterLP = audioCtx.createBiquadFilter();
   masterLP.type = "lowpass";
-  masterLP.frequency.value = CONFIG.audio.masterLpFreq;
+  masterLP.frequency.value = masterLpHz;
   masterLP.Q.value = 0.5;
 
   // Master volume gain stage (placed before protective limiter)
