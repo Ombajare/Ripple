@@ -182,30 +182,12 @@ export const CONFIG = {
     maxStartVolume: 0.6,
     /** Master low-pass ceiling in Hz (softer, no shrill highs). */
     masterLpHz: 6_000,
-    /** Characters on screen at once (normal / eco mode). */
-    maxCharacters: 5,
-    ecoMaxCharacters: 3,
-    /** Base character size as a fraction of the screen's short side. */
-    characterSizeFactor: 0.26,
-    /** Character-sound rate limit; taps over the limit fall back to the soft note. */
-    sfxMaxPerSecond: 3,
-    sfxMinGapMs: 220,
-    /** A bigger "surprise" moment happens every N character taps, N random in range. */
-    surpriseMinTaps: 5,
-    surpriseMaxTaps: 9,
     /** Pond wakes sooner when nobody is touching it. */
     idleTimeoutMs: 6_000,
     autoRippleMinIntervalMs: 3_500,
     autoRippleMaxIntervalMs: 6_500,
     /** Fireflies are bigger and easier to see. */
     fireflyScale: 2.2,
-    /** Parent area: press-and-hold time, and how long settings stay unlocked. */
-    parentHoldMs: 3_000,
-    parentOpenMs: 120_000,
-    /** Length of the gentle dim-down before the pond falls asleep. */
-    sleepDrowsyMs: 25_000,
-    /** Tiny butterflies drifting across the pond. */
-    ambientButterflies: 3,
     /** Day-pond background colour (RGB). */
     pondDayRgb: [10, 78, 110],
   },

@@ -127,7 +127,7 @@ describe("K6 kids settings storage", () => {
     expect(sanitizeKidsSettings({ pond: "lava", sleepMinutes: 7 })).toEqual(getDefaultKidsSettings());
     localStorage.removeItem(KIDS_SETTINGS_KEY_V1);
     saveKidsSettings({ pond: "night", sleepMinutes: 20 });
-    expect(loadKidsSettings()).toEqual({ schemaVersion: 1, pond: "night", sleepMinutes: 20 });
+    expect(loadKidsSettings()).toEqual({ schemaVersion: 1, pond: "night", world: "pond", sleepMinutes: 20 });
     localStorage.setItem(KIDS_SETTINGS_KEY_V1, "{not json");
     expect(loadKidsSettings()).toEqual(getDefaultKidsSettings());
   });

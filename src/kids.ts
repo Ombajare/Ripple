@@ -22,7 +22,8 @@ import {
 } from "./audio.js";
 import { createCharacterLayer } from "./characters.js";
 import { playInstrument, playSurprise } from "./instruments.js";
-import { loadKidsSettings, saveKidsSettings, type PondTheme } from "./kidsSettings.js";
+import { loadKidsSettings, saveKidsSettings, type KidsWorld, type PondTheme } from "./kidsSettings.js";
+import { WORLD_ENVIRONMENTS } from "./logic/creatureRegistry.js";
 import { velocityToVolume } from "./logic/audioMath.js";
 import { rippleEvents } from "./logic/eventBus.js";
 import {
@@ -66,12 +67,72 @@ function applyPond(theme: PondTheme): void {
     ?.setAttribute("content", `rgb(${r},${g},${b})`);
 }
 
+function resolveInitialWorld(saved: KidsWorld): KidsWorld {
+  try {
+    const p = new URLSearchParams(window.location.search).get("world");
+    if (p === "sky" || p === "pond" || p === "underwater") return p;
+  } catch {
+    /* ignore */
+  }
+  return saved;
+}
+
+interface ActiveWorldController {
+  setPaused(paused: boolean): void;
+  notifyWaterRipple(xNorm: number, yNorm: number, nowMs: number): void;
+  tryInteractAt(
+    xNorm: number,
+    yNorm: number,
+    width: number,
+    height: number,
+    nowMs: number,
+    isDrag: boolean,
+  ): PingResult | null;
+  dispose(): void;
+}
+
 export function initKids(canvas: HTMLCanvasElement): KidsController {
   const settings = loadKidsSettings();
+  let activeWorldKind: KidsWorld = resolveInitialWorld(settings.world);
+  let activeWorld: ActiveWorldController | null = null;
+  let worldLoadSeq = 0;
+  let kidsDisposed = false;
+
+  async function switchWorld(nextWorld: KidsWorld): Promise<void> {
+    const seq = ++worldLoadSeq;
+    activeWorldKind = nextWorld;
+    activeWorld?.dispose();
+    activeWorld = null;
+
+    if (nextWorld === "sky") {
+      const [r, g, b] = WORLD_ENVIRONMENTS.sky.backdropRgb;
+      setPondColor(r, g, b);
+      document.documentElement.style.background = `rgb(${r},${g},${b})`;
+      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", `rgb(${r},${g},${b})`);
+      const mod = await import("./skyWorld.js");
+      if (kidsDisposed || seq !== worldLoadSeq) return;
+      activeWorld = mod.createSkyWorld(canvas);
+    } else if (nextWorld === "underwater") {
+      const [r, g, b] = WORLD_ENVIRONMENTS.underwater.backdropRgb;
+      setPondColor(r, g, b);
+      document.documentElement.style.background = `rgb(${r},${g},${b})`;
+      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", `rgb(${r},${g},${b})`);
+      const mod = await import("./underwaterWorld.js");
+      if (kidsDisposed || seq !== worldLoadSeq) return;
+      activeWorld = mod.createUnderwaterWorld(canvas);
+    } else {
+      applyPond(loadKidsSettings().pond);
+      const mod = await import("./livingPond.js");
+      if (kidsDisposed || seq !== worldLoadSeq) return;
+      activeWorld = mod.createLivingPond(canvas);
+    }
+    activeWorld.setPaused(phase === "asleep");
+  }
+
   const layer = createCharacterLayer(canvas);
-  const gate = createSfxGate(CONFIG.kids.sfxMaxPerSecond, CONFIG.kids.sfxMinGapMs);
-  const surprises = createSurpriseCounter(CONFIG.kids.surpriseMinTaps, CONFIG.kids.surpriseMaxTaps);
-  const timer = createSleepTimer(CONFIG.kids.sleepDrowsyMs);
+  const gate = createSfxGate(3, 220);
+  const surprises = createSurpriseCounter(5, 9);
+  const timer = createSleepTimer(25_000);
   timer.setMinutes(settings.sleepMinutes);
 
   const recentCharacters: CharacterId[] = [];
@@ -117,9 +178,13 @@ export function initKids(canvas: HTMLCanvasElement): KidsController {
       if (volumeBeforeSleep !== null) setMasterVolume(volumeBeforeSleep * (1 - 0.7 * p));
     }
     if (next === "asleep") {
+      activeWorld?.setPaused(true);
       overlay?.classList.add("asleep");
       if (overlay) overlay.style.opacity = "1";
       setMasterVolume(0);
+    }
+    if (next === "awake") {
+      activeWorld?.setPaused(false);
     }
     phase = next;
   }
@@ -135,7 +200,7 @@ export function initKids(canvas: HTMLCanvasElement): KidsController {
   const ring = document.getElementById("pz-progress") as SVGCircleElement | null;
   const settingsBtn = document.getElementById("btn-settings");
   const popover = document.getElementById("settings-popover");
-  const holdGate = createHoldGate(CONFIG.kids.parentHoldMs);
+  const holdGate = createHoldGate(3_000);
   const RING_LEN = 2 * Math.PI * 19;
   let holdRaf = 0;
   let parentTimer: number | null = null;
@@ -157,7 +222,7 @@ export function initKids(canvas: HTMLCanvasElement): KidsController {
     root.classList.add("parent-open");
     if (popover?.hidden) settingsBtn?.click();
     if (parentTimer !== null) window.clearTimeout(parentTimer);
-    parentTimer = window.setTimeout(closeParent, CONFIG.kids.parentOpenMs);
+    parentTimer = window.setTimeout(closeParent, 120_000);
   }
 
   function onUnlocked(): void {
@@ -225,6 +290,11 @@ export function initKids(canvas: HTMLCanvasElement): KidsController {
   const hud = document.getElementById("hud");
   function syncKidsChoices(): void {
     const s = loadKidsSettings();
+    hud?.querySelectorAll<HTMLButtonElement>("[data-world]").forEach((btn) => {
+      const on = btn.dataset.world === activeWorldKind;
+      btn.classList.toggle("selected", on);
+      btn.setAttribute("aria-pressed", String(on));
+    });
     hud?.querySelectorAll<HTMLButtonElement>("[data-pond]").forEach((btn) => {
       const on = btn.dataset.pond === s.pond;
       btn.classList.toggle("selected", on);
@@ -236,11 +306,20 @@ export function initKids(canvas: HTMLCanvasElement): KidsController {
       btn.setAttribute("aria-pressed", String(on));
     });
   }
+  hud?.querySelectorAll<HTMLButtonElement>("[data-world]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const w = btn.dataset.world;
+      const world: KidsWorld = w === "sky" || w === "underwater" ? w : "pond";
+      saveKidsSettings({ world });
+      void switchWorld(world);
+      syncKidsChoices();
+    });
+  });
   hud?.querySelectorAll<HTMLButtonElement>("[data-pond]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const pond = btn.dataset.pond === "night" ? "night" : "day";
       saveKidsSettings({ pond });
-      applyPond(pond);
+      if (activeWorldKind === "pond") applyPond(pond);
       syncKidsChoices();
     });
   });
@@ -253,6 +332,7 @@ export function initKids(canvas: HTMLCanvasElement): KidsController {
     });
   });
   syncKidsChoices();
+  void switchWorld(activeWorldKind);
 
   // ── Idle peeks ────────────────────────────────────────────────────────────
   const unsubBorn = rippleEvents.on("ringBorn", (e) => {
@@ -281,11 +361,19 @@ export function initKids(canvas: HTMLCanvasElement): KidsController {
     if (phase === "asleep") return null;
     if (!gate.tryAcquire(now)) return null;
 
+    const xN = clamp01(width > 0 ? x / width : 0.5);
+    const yN = clamp01(height > 0 ? y / height : 0.5);
+
+    // Check if the child tapped a living creature in the active world directly
+    const creaturePing = activeWorld?.tryInteractAt(xN, yN, width, height, now, isDrag) ?? null;
+    if (creaturePing) {
+      return creaturePing;
+    }
+
     const bus = getInstrumentBus();
     if (!bus) return null;
 
-    const xN = clamp01(width > 0 ? x / width : 0.5);
-    const yN = clamp01(height > 0 ? y / height : 0.5);
+    activeWorld?.notifyWaterRipple(xN, yN, now);
     const freq = getFrequencyForX(xN);
     const reverbWet = lerp(CONFIG.audio.reverbWetTop, CONFIG.audio.reverbWetBottom, yN) * 0.7;
     const volume = velocityToVolume(
@@ -338,6 +426,9 @@ export function initKids(canvas: HTMLCanvasElement): KidsController {
       zone?.removeEventListener("keyup", onZoneKeyUp);
       zone?.removeEventListener("blur", releaseZone);
       unsubBorn();
+      kidsDisposed = true;
+      activeWorld?.dispose();
+      activeWorld = null;
       layer.dispose();
     },
   };

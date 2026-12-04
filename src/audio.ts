@@ -32,6 +32,7 @@ import {
   buildScaledTriangleWaveCoeffs,
   fillReverbChannelRecurrence,
 } from "./logic/reverbIr.js";
+import { xToFreq } from "./logic/pitch.js";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -45,6 +46,7 @@ interface VoiceNodes {
   mixGain?: GainNode;
   dryGain?: GainNode;
   isSoftSineOnly?: boolean;
+  tag?: string;
 }
 
 type Voice = ManagedVoiceSlot<VoiceNodes>;
@@ -58,6 +60,7 @@ interface QueuedNote {
   attackS: number;
   releaseS: number;
   isSoftSineOnly?: boolean;
+  tag?: string;
 }
 
 // ─── Module State ─────────────────────────────────────────────────────────────
@@ -248,15 +251,62 @@ export interface InstrumentBus {
   startTime: number;
 }
 
-export function getInstrumentBus(): InstrumentBus | null {
+export function getAudioTime(): number {
+  return ctx ? ctx.currentTime : 0;
+}
+
+export function clearScheduledNotes(): void {
+  if (!ctx) {
+    noteQueue.length = 0;
+    return;
+  }
+  const now = ctx.currentTime;
+  for (let i = noteQueue.length - 1; i >= 0; i--) {
+    if (noteQueue[i]!.time > now) {
+      noteQueue.splice(i, 1);
+    }
+  }
+}
+
+export function stopTaggedVoices(tag: string): void {
+  for (let i = noteQueue.length - 1; i >= 0; i--) {
+    if (noteQueue[i]!.tag === tag) {
+      noteQueue.splice(i, 1);
+    }
+  }
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  const fadeS = 0.025;
+  for (const v of pool) {
+    if (!v.alive || !v.nodes || v.nodes.tag !== tag) continue;
+    const env = v.nodes.envGain;
+    if (typeof env.gain.cancelAndHoldAtTime === "function") {
+      env.gain.cancelAndHoldAtTime(t);
+    } else {
+      env.gain.cancelScheduledValues(t);
+      env.gain.setValueAtTime(Math.max(0.0001, env.gain.value), t);
+    }
+    env.gain.linearRampToValueAtTime(0.0001, t + fadeS);
+    const stopAt = t + fadeS + 0.01;
+    try { v.nodes.osc1.stop(stopAt); } catch {}
+    if (!v.nodes.isSoftSineOnly) {
+      try { v.nodes.osc2.stop(stopAt); } catch {}
+    }
+    v.alive = false;
+  }
+}
+
+export function getInstrumentBus(when?: number): InstrumentBus | null {
   const audioCtx = ensureCtx();
   if (!audioCtx || !masterBus || !reverb) return null;
   const now = audioCtx.currentTime;
+  const explicitTime =
+    when !== undefined && Number.isFinite(when) ? Math.max(now, when) : null;
   return {
     ctx: audioCtx,
     out: masterBus,
     send: reverb,
-    startTime: findMagneticGridTime(now) ?? now,
+    startTime: explicitTime ?? findMagneticGridTime(now) ?? now,
   };
 }
 
@@ -286,6 +336,8 @@ export function playPing(
   normalizedSpeed: number | null,
   volumeMultiplier = 1.0,
   isDrag = false,
+  when?: number,
+  tag?: string,
 ): PingResult | null {
   const audioCtx = ensureCtx();
   if (!audioCtx) return null;
@@ -309,8 +361,11 @@ export function playPing(
   );
   const volume = rawVol * volumeMultiplier;
 
-  // Magnetic grid snapping
-  const targetTime = findMagneticGridTime(now) ?? now;
+  // Explicit scheduling bypasses magnetic snapping; unscheduled taps use magnetic grid.
+  const targetTime =
+    when !== undefined && Number.isFinite(when)
+      ? Math.max(now, when)
+      : (findMagneticGridTime(now) ?? now);
 
   enqueueNote({
     freq,
@@ -320,6 +375,7 @@ export function playPing(
     time: targetTime,
     attackS: CONFIG.audio.attackS,
     releaseS: CONFIG.audio.releaseS,
+    tag,
   });
 
   const { baseLatencyMs, outputLatencyMs } = getAudioLatencies();
@@ -427,7 +483,12 @@ function findMagneticGridTime(nowAudioTime: number): number | null {
 }
 
 function enqueueNote(note: QueuedNote): void {
-  noteQueue.push(note);
+  // Keep queue ordered by target time so future-scheduled notes never block immediate taps.
+  let idx = noteQueue.length;
+  while (idx > 0 && noteQueue[idx - 1]!.time > note.time) {
+    idx--;
+  }
+  noteQueue.splice(idx, 0, note);
   processLookaheadQueue();
 }
 
@@ -613,7 +674,7 @@ function buildAndPlayVoice(
   voice: Voice,
   note: QueuedNote,
 ): void {
-  const { freq, cutoff, reverbWet, volume, time, attackS, releaseS, isSoftSineOnly } =
+  const { freq, cutoff, reverbWet, volume, time, attackS, releaseS, isSoftSineOnly, tag } =
     note;
 
   const osc1 = audioCtx.createOscillator();
@@ -661,7 +722,7 @@ function buildAndPlayVoice(
     voiceLP.connect(sendGain);
     sendGain.connect(reverb!);
 
-    nodes = { osc1, osc2, envGain, voiceLP, sendGain, isSoftSineOnly };
+    nodes = { osc1, osc2, envGain, voiceLP, sendGain, isSoftSineOnly, tag };
   } else {
     osc2.type = "triangle";
     const osc2Atten = audioCtx.createGain();
@@ -689,7 +750,7 @@ function buildAndPlayVoice(
     dryGain.connect(masterBus!);
     sendGain.connect(reverb!);
 
-    nodes = { osc1, osc2, osc2Atten, mixGain, envGain, voiceLP, dryGain, sendGain, isSoftSineOnly };
+    nodes = { osc1, osc2, osc2Atten, mixGain, envGain, voiceLP, dryGain, sendGain, isSoftSineOnly, tag };
   }
 
   const totalDuration = attackS + releaseS + 0.1;
@@ -770,26 +831,10 @@ function generateIR(
 
 // ─── Scale & Math Helpers ────────────────────────────────────────────────────
 
-function xToFreq(xNorm: number, scale: ScalePreset): number {
-  const notes: number[] = [];
-  for (let oct = 0; oct < scale.octaves; oct++) {
-    for (const semi of scale.semitones) {
-      notes.push(scale.rootMidi + oct * 12 + semi);
-    }
-  }
-  const idx = Math.round(xNorm * (notes.length - 1));
-  const midi = notes[clampInt(idx, 0, notes.length - 1)]!;
-  return 440 * Math.pow(2, (midi - 69) / 12);
-}
-
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
-}
-
-function clampInt(v: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, v));
 }

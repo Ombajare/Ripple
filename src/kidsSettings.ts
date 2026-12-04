@@ -7,17 +7,19 @@
 export const KIDS_SETTINGS_KEY_V1 = "ripple_kids_v1";
 
 export type PondTheme = "day" | "night";
+export type KidsWorld = "pond" | "sky" | "underwater";
 export const SLEEP_CHOICES: readonly number[] = [0, 10, 20];
 
 export interface KidsSettings {
   schemaVersion: 1;
   pond: PondTheme;
+  world: KidsWorld;
   /** Bedtime timer in minutes; 0 = off. */
   sleepMinutes: number;
 }
 
 export function getDefaultKidsSettings(): KidsSettings {
-  return { schemaVersion: 1, pond: "day", sleepMinutes: 0 };
+  return { schemaVersion: 1, pond: "day", world: "pond", sleepMinutes: 0 };
 }
 
 export function sanitizeKidsSettings(raw: unknown): KidsSettings {
@@ -25,11 +27,13 @@ export function sanitizeKidsSettings(raw: unknown): KidsSettings {
   if (!raw || typeof raw !== "object") return d;
   const o = raw as Record<string, unknown>;
   const pond: PondTheme = o.pond === "night" || o.pond === "day" ? o.pond : d.pond;
+  const world: KidsWorld =
+    o.world === "sky" || o.world === "pond" || o.world === "underwater" ? o.world : d.world;
   const sleepMinutes =
     typeof o.sleepMinutes === "number" && SLEEP_CHOICES.includes(o.sleepMinutes)
       ? o.sleepMinutes
       : d.sleepMinutes;
-  return { schemaVersion: 1, pond, sleepMinutes };
+  return { schemaVersion: 1, pond, world, sleepMinutes };
 }
 
 function storage(): Storage | null {

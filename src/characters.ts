@@ -7,7 +7,6 @@
  * The animation loop only runs while something is on screen.
  */
 
-import { CONFIG } from "./config.js";
 import { getPerformanceState, isReducedMotionActive } from "./renderer.js";
 import {
   characterPose,
@@ -77,7 +76,7 @@ export function createCharacterLayer(main: HTMLCanvasElement): CharacterLayer {
   main.after(layer);
   const ctx = layer.getContext("2d");
 
-  const pool = createCharacterPool(CONFIG.kids.maxCharacters);
+  const pool = createCharacterPool(5);
   const sprites = new Map<CharacterId, HTMLCanvasElement>();
   for (const id of CHARACTER_IDS) {
     void loadSprite(id).then((c) => {
@@ -85,7 +84,7 @@ export function createCharacterLayer(main: HTMLCanvasElement): CharacterLayer {
     });
   }
 
-  const critters: Critter[] = Array.from({ length: CONFIG.kids.ambientButterflies }, () => ({
+  const critters: Critter[] = Array.from({ length: 3 }, () => ({
     nx: Math.random(),
     ny: Math.random(),
     heading: Math.random() * Math.PI * 2,
@@ -108,7 +107,7 @@ export function createCharacterLayer(main: HTMLCanvasElement): CharacterLayer {
     const reduced = isReducedMotionActive();
     const pose = characterPose(now - s.bornAt, s.lifetimeMs, s.anim, reduced);
     if (pose.alpha <= 0.01) return;
-    const base = short * CONFIG.kids.characterSizeFactor * s.scale;
+    const base = short * 0.26 * s.scale;
     const size = base * pose.scale;
     const half = base * 0.55;
     const x = Math.max(half, Math.min(layer.width - half, s.x));
@@ -177,7 +176,7 @@ export function createCharacterLayer(main: HTMLCanvasElement): CharacterLayer {
     lastFrame = now;
 
     pool.setCapacity(
-      getPerformanceState().isLowDetail ? CONFIG.kids.ecoMaxCharacters : CONFIG.kids.maxCharacters,
+      getPerformanceState().isLowDetail ? 3 : 5,
     );
     pool.update(now);
 

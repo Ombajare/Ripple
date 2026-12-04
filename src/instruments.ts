@@ -17,9 +17,19 @@ import {
   type SurpriseId,
 } from "./logic/instrumentMap.js";
 
-/** Hard cap on simultaneously sounding instrument voices. */
-const MAX_LIVE_VOICES = 10;
+/** Default hard cap on simultaneously sounding instrument voices (Kids ear-safety). */
+export const DEFAULT_KIDS_INSTRUMENT_VOICES = 10;
+let maxLiveVoices = DEFAULT_KIDS_INSTRUMENT_VOICES;
 let liveVoices = 0;
+
+export function setInstrumentMaxVoices(cap: number): void {
+  if (!Number.isFinite(cap)) return;
+  maxLiveVoices = Math.max(1, Math.min(48, Math.round(cap)));
+}
+
+export function getInstrumentMaxVoices(): number {
+  return maxLiveVoices;
+}
 
 const noiseBuffers = new WeakMap<BaseAudioContext, AudioBuffer>();
 
@@ -41,20 +51,25 @@ interface Rig {
   noise(t0: number, t1: number): AudioBufferSourceNode;
   /** Low-pass + dry/reverb routing; returns the node the voice should feed. */
   stage(lowpassHz: number, reverbWet: number): AudioNode;
-  /** Release every node once the last source has stopped. */
-  seal(): void;
+  /** Release every node once the last source has stopped; returns a cancel callback. */
+  seal(onDone?: () => void): () => void;
 }
 
 function makeRig(bus: InstrumentBus): Rig {
   const ctx = bus.ctx;
   const nodes: AudioNode[] = [];
+  const sources: AudioScheduledSourceNode[] = [];
   const last: { src: AudioScheduledSourceNode | null; end: number } = { src: null, end: 0 };
+  let stageOut: GainNode | null = null;
+  let sealed = false;
+  let cleaned = false;
 
   const track = <T extends AudioNode>(n: T): T => {
     nodes.push(n);
     return n;
   };
   const note = (src: AudioScheduledSourceNode, end: number): void => {
+    sources.push(src);
     if (end >= last.end) {
       last.end = end;
       last.src = src;
@@ -97,17 +112,27 @@ function makeRig(bus: InstrumentBus): Rig {
       lp.type = "lowpass";
       lp.frequency.value = lowpassHz;
       lp.Q.value = 0.6;
+      const trim = track(ctx.createGain());
+      trim.gain.value = 1;
+      stageOut = trim;
       const send = track(ctx.createGain());
       send.gain.value = reverbWet;
-      lp.connect(bus.out);
-      lp.connect(send);
+      lp.connect(trim);
+      trim.connect(bus.out);
+      trim.connect(send);
       send.connect(bus.send);
       return lp;
     },
-    seal(): void {
-      liveVoices++;
+    seal(onDone?: () => void): () => void {
+      if (!sealed) {
+        sealed = true;
+        liveVoices++;
+      }
       const done = (): void => {
+        if (cleaned) return;
+        cleaned = true;
         liveVoices = Math.max(0, liveVoices - 1);
+        onDone?.();
         for (const n of nodes) {
           try {
             n.disconnect();
@@ -121,6 +146,24 @@ function makeRig(bus: InstrumentBus): Rig {
       } else {
         done();
       }
+      return (): void => {
+        if (cleaned) return;
+        const now = ctx.currentTime;
+        const fadeS = 0.025;
+        if (stageOut) {
+          stageOut.gain.cancelScheduledValues?.(now);
+          stageOut.gain.setValueAtTime?.(Math.max(0.0001, stageOut.gain.value), now);
+          stageOut.gain.linearRampToValueAtTime?.(0.0001, now + fadeS);
+        }
+        const stopAt = now + fadeS + 0.01;
+        for (const s of sources) {
+          try {
+            s.stop(stopAt);
+          } catch {
+            /* already stopped */
+          }
+        }
+      };
     },
   };
 }
@@ -141,7 +184,7 @@ function sustain(g: GainNode, t0: number, peak: number, attack: number, hold: nu
 }
 
 export function canPlayInstrument(): boolean {
-  return liveVoices < MAX_LIVE_VOICES;
+  return liveVoices < maxLiveVoices;
 }
 
 /**
@@ -155,15 +198,25 @@ export function playInstrument(
   freq: number,
   volume: number,
   reverbWet: number,
+  when?: number,
+  durationOverrideS?: number,
+  cancelRegistry?: Set<() => void>,
 ): number | null {
   if (!canPlayInstrument()) return null;
   const spec = INSTRUMENT_SPECS[id];
   const f = instrumentFundamental(freq, spec);
-  const t0 = Math.max(bus.ctx.currentTime, bus.startTime);
+  const t0 = Math.max(
+    bus.ctx.currentTime,
+    when !== undefined && Number.isFinite(when) ? when : bus.startTime,
+  );
   const peak = spec.peakGain * Math.max(0.2, Math.min(1, volume));
   const rig = makeRig(bus);
   const out = rig.stage(spec.lowpassHz, reverbWet);
-  const end = t0 + spec.durationS + 0.1;
+  const durS =
+    durationOverrideS !== undefined && Number.isFinite(durationOverrideS) && durationOverrideS > 0.05
+      ? Math.min(4.0, durationOverrideS)
+      : spec.durationS;
+  const end = t0 + durS + 0.1;
 
   switch (id) {
     case "xylophone": {
@@ -254,7 +307,11 @@ export function playInstrument(
     }
   }
 
-  rig.seal();
+  let cancelVoice: () => void = () => {};
+  cancelVoice = rig.seal(() => {
+    cancelRegistry?.delete(cancelVoice);
+  });
+  cancelRegistry?.add(cancelVoice);
   return f;
 }
 
@@ -265,10 +322,15 @@ export function playSurprise(
   freq: number,
   volume: number,
   reverbWet: number,
+  when?: number,
+  cancelRegistry?: Set<() => void>,
 ): boolean {
   if (!canPlayInstrument()) return false;
   const spec = SURPRISE_SPECS[id];
-  const t0 = Math.max(bus.ctx.currentTime, bus.startTime);
+  const t0 = Math.max(
+    bus.ctx.currentTime,
+    when !== undefined && Number.isFinite(when) ? when : bus.startTime,
+  );
   const peak = spec.peakGain * Math.max(0.5, Math.min(1, volume + 0.25));
   const rig = makeRig(bus);
   const out = rig.stage(spec.lowpassHz, reverbWet);
@@ -357,6 +419,10 @@ export function playSurprise(
     }
   }
 
-  rig.seal();
+  let cancelVoice: () => void = () => {};
+  cancelVoice = rig.seal(() => {
+    cancelRegistry?.delete(cancelVoice);
+  });
+  cancelRegistry?.add(cancelVoice);
   return true;
 }

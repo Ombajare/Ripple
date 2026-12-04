@@ -22,6 +22,8 @@ import {
   reportUserInput,
   setMotionPreference,
   setPondColor,
+  setIdleConfig,
+  setFireflyScale,
 } from "./renderer.js";
 import { attachInput } from "./input.js";
 import {
@@ -32,6 +34,7 @@ import {
   setMagneticTiming,
   setScale,
   setMasterVolume,
+  setMasterLowpass,
   setAudioEcoMode,
 } from "./audio.js";
 import { rippleEvents } from "./logic/eventBus.js";
@@ -39,15 +42,20 @@ import { loadSettings } from "./settings.js";
 import { setupHUD } from "./hud.js";
 import { createLazySubsystems } from "./lazySubsystems.js";
 import { CONFIG } from "./config.js";
-import { kidsStartVolume, resolveKidsMode } from "./logic/kidsMode.js";
+import { kidsStartVolume } from "./logic/kidsMode.js";
+import { getModeProfile, resolveAppMode } from "./logic/modeProfile.js";
 import { loadKidsSettings } from "./kidsSettings.js";
 import type { KidsController } from "./kids.js";
+import type { OrchestraController } from "./orchestra.js";
+import type { StudioController } from "./studio.js";
 
 function main(): void {
   const canvas = document.getElementById("canvas") as HTMLCanvasElement | null;
-  if (!canvas) throw new Error("Missing #canvas element");
+  if (!canvas) throw new Error("Missing #canvas");
 
-  const kidsOn = resolveKidsMode(window.location.search, CONFIG.kids.enabledByDefault);
+  const mode = resolveAppMode(window.location.search, CONFIG.kids.enabledByDefault);
+  const profile = getModeProfile(mode);
+  const kidsOn = profile.kids.loadKidsModule;
   document.documentElement.classList.toggle("kids", kidsOn);
 
   // ── 1. Initialise subsystems ──────────────────────────────────────────────
@@ -56,23 +64,33 @@ function main(): void {
     playPing(rx, ry, canvas.width, canvas.height, 0, CONFIG.idle.autoRippleVolumeFactor);
   });
 
+  setIdleConfig(
+    profile.renderer.idleTimeoutMs,
+    profile.renderer.autoRippleMinIntervalMs,
+    profile.renderer.autoRippleMaxIntervalMs,
+  );
+  setFireflyScale(profile.renderer.fireflyScale);
   // Paint the day pond straight away so kids never see a black flash while kids.js loads.
-  if (kidsOn && loadKidsSettings().pond === "day") setPondColor(...CONFIG.kids.pondDayRgb);
+  if (!kidsOn || loadKidsSettings().pond === "day") {
+    setPondColor(...profile.renderer.pondRgb);
+  }
 
   const settings = loadSettings();
   setScale(settings.scaleId);
   setMagneticTiming(settings.magneticTiming);
   setMotionPreference(settings.motionPreference);
+  setMasterLowpass(profile.audio.masterLpHz);
   setMasterVolume(
     settings.muted
       ? 0
-      : kidsOn
-        ? kidsStartVolume(settings.masterVolume, CONFIG.kids.maxStartVolume)
+      : profile.audio.maxStartVolume !== null
+        ? kidsStartVolume(settings.masterVolume, profile.audio.maxStartVolume)
         : settings.masterVolume,
   );
 
-  // Kids Edition loads in the background; until it is ready, taps use the soft base note.
+  // Kids Edition & Studio load lazily in the background so entry JS stays under budget.
   let kids: KidsController | null = null;
+  let studio: StudioController | OrchestraController | null = null;
   if (kidsOn) {
     void import("./kids.js")
       .then((mod) => {
@@ -81,6 +99,18 @@ function main(): void {
       .catch(() => {
         /* offline first load etc. — the original experience keeps working */
       });
+  } else if (mode === "studio") {
+    void import("./studio.js")
+      .then((mod) => {
+        studio = mod.initStudio(canvas);
+      })
+      .catch(() => {});
+  } else if (mode === "orchestra") {
+    void import("./orchestra.js")
+      .then((mod) => {
+        studio = mod.initOrchestra(canvas);
+      })
+      .catch(() => {});
   }
 
   const badgeSoundOff = document.getElementById("badge-sound-off");
@@ -132,6 +162,7 @@ function main(): void {
       // Trigger audio note (quantized if magnetic timing is active)
       const ping =
         kids?.onTap(x, y, speed, isDrag, canvas.width, canvas.height) ??
+        studio?.onTap(x, y, speed, isDrag, canvas.width, canvas.height) ??
         playPing(x, y, canvas.width, canvas.height, speed, 1.0, isDrag);
 
       // Visual spawn is synchronous for instant feedback
@@ -148,7 +179,7 @@ function main(): void {
       subsystems.toggleDebugPanel();
     },
     // Toddler palms must never open the debug panel; small hands often drag with several fingers.
-    { debugGestures: !kidsOn, multiPointerDrag: kidsOn },
+    profile.input,
   );
 
   // ── 3. Start render loop ──────────────────────────────────────────────────
@@ -181,6 +212,7 @@ function main(): void {
       unsubEco();
       cleanupAudio();
       (kids as KidsController | null)?.dispose();
+      (studio as StudioController | null)?.dispose();
     });
   }
 }
