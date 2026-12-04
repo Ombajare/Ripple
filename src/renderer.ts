@@ -14,7 +14,12 @@
  */
 
 import { CONFIG } from "./config.js";
-import { playInterferenceReward, getFrequencyForX } from "./audio.js";
+import { createHslaColorCache } from "./logic/colorCache.js";
+import { rippleEvents } from "./logic/eventBus.js";
+import type { RingBornEvent, RingsCrossedEvent } from "./logic/eventBus.js";
+import { computeRingAlpha, evaluateRingCrossings, easeOutQuart } from "./logic/ring.js";
+import { getEffectiveDpr } from "./logic/coordinates.js";
+import { createEcoState, stepEcoState } from "./logic/performanceState.js";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -30,6 +35,7 @@ interface Ring {
   hue: number;
   maxRadius: number;
   radius: number;
+  alpha: number;
   freq: number;
   isSoftSpawn: boolean;
   crossedWith: Set<number>;
@@ -65,15 +71,14 @@ let _ctx: CanvasRenderingContext2D | null = null;
 let _animId = 0;
 let _lastTime = 0;
 let _ringIdSeq = 0;
+let resizeTimer: number | null = null;
 
 // Reduced motion settings
 let userMotionPref: MotionPreference = "auto";
 let osReducedMotion = false;
 
 // Performance adaptation
-let slowFrameDurationMs = 0;
-let isLowDetailMode = false;
-let smoothedFrameTime = 16.6;
+const ecoState = createEcoState();
 
 // Idle tracking
 let lastUserInputTimeMs = performance.now();
@@ -82,6 +87,13 @@ let onAutoRippleCallback: ((x: number, y: number) => void) | null = null;
 
 // Flash safety tracker
 const flashTimestamps: number[] = [];
+
+// Kids Edition tunables (defaults reproduce the original look exactly)
+let pondRgb = "0,0,0";
+let idleTimeoutMs: number = CONFIG.idle.timeoutMs;
+let autoRippleMinMs: number = CONFIG.idle.autoRippleMinIntervalMs;
+let autoRippleMaxMs: number = CONFIG.idle.autoRippleMaxIntervalMs;
+let fireflyScale = 1;
 
 // ─── Pools & Collections ──────────────────────────────────────────────────────
 
@@ -95,6 +107,7 @@ const rings: Ring[] = Array.from({ length: CONFIG.renderer.maxRings }, (_, idx) 
   hue: 0,
   maxRadius: 0,
   radius: 0,
+  alpha: 0,
   freq: 440,
   isSoftSpawn: false,
   crossedWith: new Set<number>(),
@@ -116,6 +129,8 @@ const shimmers: ShimmerParticle[] = Array.from({ length: MAX_SHIMMERS }, () => (
 }));
 
 let fireflies: Firefly[] = [];
+const activeRingsPool: Ring[] = [];
+const ringColorCache = createHslaColorCache();
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
@@ -139,8 +154,13 @@ export function initRenderer(
     });
   }
 
+  if (resizeTimer !== null) {
+    window.clearTimeout(resizeTimer);
+    resizeTimer = null;
+  }
   resizeCanvas();
-  window.addEventListener("resize", resizeCanvas);
+  window.removeEventListener("resize", scheduleResize);
+  window.addEventListener("resize", scheduleResize);
   initFireflies();
 }
 
@@ -149,6 +169,32 @@ export function initRenderer(
  */
 export function reportUserInput(): void {
   lastUserInputTimeMs = performance.now();
+}
+
+/**
+ * Pond (background) colour used by the trail-fade overlay. Defaults to black.
+ */
+export function setPondColor(r: number, g: number, b: number): void {
+  pondRgb = `${r | 0},${g | 0},${b | 0}`;
+  if (_ctx && _canvas) {
+    _ctx.globalCompositeOperation = "source-over";
+    _ctx.fillStyle = `rgb(${pondRgb})`;
+    _ctx.fillRect(0, 0, _canvas.width, _canvas.height);
+  }
+}
+
+/**
+ * Idle behaviour tuning (Kids Edition wakes the pond sooner and more often).
+ */
+export function setIdleConfig(timeoutMs: number, minIntervalMs: number, maxIntervalMs: number): void {
+  idleTimeoutMs = timeoutMs;
+  autoRippleMinMs = minIntervalMs;
+  autoRippleMaxMs = Math.max(minIntervalMs, maxIntervalMs);
+}
+
+/** Scale the drifting fireflies (and their glow) for small eyes. */
+export function setFireflyScale(scale: number): void {
+  fireflyScale = Math.max(0.5, Math.min(4, scale));
 }
 
 /**
@@ -173,8 +219,8 @@ export function isReducedMotionActive(): boolean {
  */
 export function getPerformanceState(): { isLowDetail: boolean; frameTimeMs: number } {
   return {
-    isLowDetail: isLowDetailMode,
-    frameTimeMs: Math.round(smoothedFrameTime * 10) / 10,
+    isLowDetail: ecoState.isLowDetailMode,
+    frameTimeMs: Math.round(ecoState.smoothedFrameTime * 10) / 10,
   };
 }
 
@@ -187,16 +233,6 @@ export function getLiveRingCount(): number {
     if (rings[i]!.alive) count++;
   }
   return count;
-}
-
-/**
- * Returns instantaneous and smoothed frame time in ms.
- */
-export function getFrameTimeMetrics(): { frameTimeMs: number; smoothedFrameTimeMs: number } {
-  return {
-    frameTimeMs: Math.round(slowFrameDurationMs > 0 ? smoothedFrameTime : smoothedFrameTime * 10) / 10,
-    smoothedFrameTimeMs: Math.round(smoothedFrameTime * 10) / 10,
-  };
 }
 
 /**
@@ -237,10 +273,8 @@ export function spawnRing(
   ring.bornAt = now;
   ring.crossedWith.clear();
   ring.radius = 0;
+  ring.alpha = 0;
   ring.isSoftSpawn = isSoftSpawn;
-
-  const freq = noteFreq ?? getFrequencyForX(x / _canvas.width);
-  ring.freq = freq;
 
   // Base lifetime
   let lifetime =
@@ -262,6 +296,19 @@ export function spawnRing(
   ring.lifetime = lifetime;
   ring.maxRadius = shortSide * radiusFactor;
   ring.hue = Math.random() * 360;
+
+  const bornEvent: RingBornEvent = {
+    id: ring.id,
+    x,
+    y,
+    xNorm: _canvas.width > 0 ? x / _canvas.width : 0.5,
+    yNorm: _canvas.height > 0 ? y / _canvas.height : 0.5,
+    freq: noteFreq ?? 0,
+    isQuiet,
+    bornAt: now,
+  };
+  rippleEvents.emit("ringBorn", bornEvent);
+  ring.freq = bornEvent.freq;
 }
 
 /**
@@ -307,12 +354,90 @@ function initFireflies(): void {
 
 // ─── Internal Rendering & Simulation ──────────────────────────────────────────
 
+function getDpr(): number {
+  return getEffectiveDpr(
+    window.devicePixelRatio || 1,
+    ecoState.isLowDetailMode,
+    CONFIG.renderer.maxDpr,
+    CONFIG.performance.ecoMaxDpr,
+    CONFIG.renderer.dprCapEnabled,
+  );
+}
+
+function scheduleResize(): void {
+  if (resizeTimer !== null) {
+    window.clearTimeout(resizeTimer);
+  }
+  resizeTimer = window.setTimeout(() => {
+    resizeTimer = null;
+    resizeCanvas();
+  }, CONFIG.renderer.resizeDebounceMs);
+}
+
 function resizeCanvas(): void {
   if (!_canvas || !_ctx) return;
-  const dpr = window.devicePixelRatio || 1;
-  _canvas.width = Math.floor(_canvas.clientWidth * dpr);
-  _canvas.height = Math.floor(_canvas.clientHeight * dpr);
-  _ctx.fillStyle = `rgba(0,0,0,${CONFIG.renderer.fadeAlpha})`;
+  const dpr = getDpr();
+  const prevW = _canvas.width;
+  const prevH = _canvas.height;
+  const newW = Math.floor(_canvas.clientWidth * dpr);
+  const newH = Math.floor(_canvas.clientHeight * dpr);
+  if (newW === prevW && newH === prevH) return;
+
+  let snapshot: HTMLCanvasElement | null = null;
+  if (prevW > 0 && prevH > 0 && typeof document !== "undefined") {
+    try {
+      const snap = document.createElement("canvas");
+      snap.width = prevW;
+      snap.height = prevH;
+      const snapCtx = snap.getContext("2d");
+      if (snapCtx) {
+        snapCtx.drawImage(_canvas, 0, 0);
+        snapshot = snap;
+      }
+    } catch {
+      snapshot = null;
+    }
+  }
+
+  _canvas.width = newW;
+  _canvas.height = newH;
+  if (snapshot) {
+    try {
+      _ctx.drawImage(snapshot, 0, 0, newW, newH);
+    } catch {
+      // Ignore in headless mock contexts
+    }
+  }
+  const fadeAlpha =
+    CONFIG.renderer.ringFadeCurve === "v2"
+      ? CONFIG.renderer.fadeAlphaV2
+      : CONFIG.renderer.fadeAlpha;
+  _ctx.fillStyle = `rgba(0,0,0,${fadeAlpha})`;
+
+  if (prevW > 0 && prevH > 0) {
+    const sx = newW / prevW;
+    const sy = newH / prevH;
+    const sr = Math.min(sx, sy);
+    for (let i = 0; i < rings.length; i++) {
+      const r = rings[i]!;
+      if (!r.alive) continue;
+      r.x *= sx;
+      r.y *= sy;
+      r.maxRadius *= sr;
+      r.radius *= sr;
+    }
+    for (let i = 0; i < shimmers.length; i++) {
+      const s = shimmers[i]!;
+      if (!s.alive) continue;
+      s.x *= sx;
+      s.y *= sy;
+    }
+    for (let i = 0; i < fireflies.length; i++) {
+      const f = fireflies[i]!;
+      f.x *= sx;
+      f.y *= sy;
+    }
+  }
 }
 
 function acquireRing(): Ring {
@@ -331,47 +456,40 @@ function acquireRing(): Ring {
 function render(now: number): void {
   if (!_canvas || !_ctx) return;
   const ctx = _ctx;
-  const dpr = window.devicePixelRatio || 1;
 
   // ── Delta time & adaptive performance monitoring ──────────────────────────
   if (_lastTime === 0) _lastTime = now;
   const dtMs = Math.min(100, Math.max(1, now - _lastTime));
   _lastTime = now;
 
-  smoothedFrameTime = smoothedFrameTime * 0.9 + dtMs * 0.1;
-
-  if (dtMs > CONFIG.performance.frameTimeThresholdMs) {
-    slowFrameDurationMs += dtMs;
-    if (slowFrameDurationMs >= CONFIG.performance.slowDurationThresholdMs) {
-      isLowDetailMode = true;
-    }
-  } else {
-    slowFrameDurationMs = Math.max(0, slowFrameDurationMs - dtMs * 0.4);
-    if (slowFrameDurationMs === 0 && smoothedFrameTime < 16) {
-      isLowDetailMode = false;
-    }
+  if (stepEcoState(ecoState, dtMs, now, CONFIG.performance)) {
+    resizeCanvas();
+    rippleEvents.emit("ecoChanged", { isLowDetail: ecoState.isLowDetailMode });
   }
+
+  const dpr = getDpr();
 
   // ── Idle automatic ripple check ───────────────────────────────────────────
   const idleElapsed = now - lastUserInputTimeMs;
-  if (idleElapsed > CONFIG.idle.timeoutMs) {
+  if (idleElapsed > idleTimeoutMs) {
     if (now >= nextAutoRippleTimeMs) {
       const rx = (0.15 + Math.random() * 0.7) * _canvas.width;
       const ry = (0.15 + Math.random() * 0.7) * _canvas.height;
       spawnRing(rx, ry, undefined, true);
       onAutoRippleCallback?.(rx, ry);
 
-      const interval =
-        CONFIG.idle.autoRippleMinIntervalMs +
-        Math.random() *
-          (CONFIG.idle.autoRippleMaxIntervalMs - CONFIG.idle.autoRippleMinIntervalMs);
+      const interval = autoRippleMinMs + Math.random() * (autoRippleMaxMs - autoRippleMinMs);
       nextAutoRippleTimeMs = now + interval;
     }
   }
 
   // ── 1. Trail fade overlay ─────────────────────────────────────────────────
+  const fadeAlpha =
+    CONFIG.renderer.ringFadeCurve === "v2"
+      ? CONFIG.renderer.fadeAlphaV2
+      : CONFIG.renderer.fadeAlpha;
   ctx.globalCompositeOperation = "source-over";
-  ctx.fillStyle = `rgba(0,0,0,${CONFIG.renderer.fadeAlpha})`;
+  ctx.fillStyle = `rgba(${pondRgb},${fadeAlpha})`;
   ctx.fillRect(0, 0, _canvas.width, _canvas.height);
 
   // ── 2. Additive blending pass ─────────────────────────────────────────────
@@ -394,9 +512,18 @@ function render(now: number): void {
 }
 
 function updateAndCrossRings(now: number): void {
-  const activeRings: Ring[] = [];
+  let activeRings: Ring[];
+  if (CONFIG.renderer.zeroAllocRingLoop) {
+    activeRingsPool.length = 0;
+    activeRings = activeRingsPool;
+  } else {
+    activeRings = [];
+  }
+  const reducedMotion = isReducedMotionActive();
+  const curve = CONFIG.renderer.ringFadeCurve;
+  const minAlpha = CONFIG.renderer.minVisibleAlpha;
 
-  // Update radii
+  // Update radii and visible alpha
   for (let i = 0; i < CONFIG.renderer.maxRings; i++) {
     const ring = rings[i];
     if (!ring.alive) continue;
@@ -406,48 +533,38 @@ function updateAndCrossRings(now: number): void {
 
     if (t >= 1) {
       ring.alive = false;
+      ring.alpha = 0;
       ring.crossedWith.clear();
       continue;
     }
 
     ring.radius = ring.maxRadius * easeOutQuart(t);
-    activeRings.push(ring);
-  }
+    ring.alpha = computeRingAlpha(
+      t,
+      elapsed,
+      ring.isSoftSpawn,
+      reducedMotion,
+      CONFIG.safety.reducedMotionSoftAttackMs,
+      curve,
+    );
 
-  // Detect intersections between active pairs
-  const count = activeRings.length;
-  for (let i = 0; i < count; i++) {
-    const rA = activeRings[i]!;
-    for (let j = i + 1; j < count; j++) {
-      const rB = activeRings[j]!;
-
-      // Already crossed?
-      if (rA.crossedWith.has(rB.id)) continue;
-
-      const dx = rA.x - rB.x;
-      const dy = rA.y - rB.y;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-
-      if (dist < 0.001) continue; // concentric
-
-      // Circles intersect if |rA - rB| <= dist <= rA + rB
-      if (dist <= rA.radius + rB.radius && dist >= Math.abs(rA.radius - rB.radius)) {
-        rA.crossedWith.add(rB.id);
-        rB.crossedWith.add(rA.id);
-
-        const lowerFreq = Math.min(rA.freq, rB.freq);
-        const yNorm = _canvas ? (rA.y + rB.y) * 0.5 / _canvas.height : 0.5;
-
-        // Audio trigger (rate-limited to 4/sec)
-        const soundTriggered = playInterferenceReward(lowerFreq, yNorm);
-
-        // Visual shimmer trigger
-        if (soundTriggered) {
-          spawnShimmerAtIntersection(rA, rB, dist, dx, dy, now);
-        }
-      }
+    if (ring.alpha > minAlpha) {
+      activeRings.push(ring);
     }
   }
+
+  evaluateRingCrossings(activeRings, minAlpha, (rA, rB, dist, dx, dy) => {
+    const crossEvent: RingsCrossedEvent = {
+      lowerFreq: Math.min(rA.freq, rB.freq),
+      yNorm: _canvas ? ((rA.y + rB.y) * 0.5) / _canvas.height : 0.5,
+      handled: false,
+    };
+    rippleEvents.emit("ringsCrossed", crossEvent);
+    if (crossEvent.handled) {
+      spawnShimmerAtIntersection(rA, rB, dist, dx, dy, now);
+    }
+    return crossEvent.handled;
+  });
 }
 
 function spawnShimmerAtIntersection(
@@ -475,7 +592,7 @@ function spawnShimmerAtIntersection(
 
   const avgHue = (rA.hue + rB.hue) * 0.5;
   const particlesPerPoint = Math.floor(
-    (isLowDetailMode ? 4 : CONFIG.interference.shimmerParticleCount) / 2,
+    (ecoState.isLowDetailMode ? 4 : CONFIG.interference.shimmerParticleCount) / 2,
   );
 
   for (const pt of points) {
@@ -503,39 +620,34 @@ function acquireShimmer(): ShimmerParticle {
   return shimmers[Math.floor(Math.random() * shimmers.length)]!;
 }
 
-function renderRings(ctx: CanvasRenderingContext2D, now: number, dpr: number): void {
-  const reducedMotion = isReducedMotionActive();
-  const maxGlowLayers = isLowDetailMode
-    ? CONFIG.performance.lowDetailGlowLayers
+function renderRings(ctx: CanvasRenderingContext2D, _now: number, dpr: number): void {
+  const curve = CONFIG.renderer.ringFadeCurve;
+  const isV2 = curve === "v2";
+  const configuredGlowLayers = isV2
+    ? CONFIG.renderer.v2GlowLayers
     : CONFIG.renderer.standardGlowLayers;
+  const maxGlowLayers = ecoState.isLowDetailMode
+    ? CONFIG.performance.lowDetailGlowLayers
+    : configuredGlowLayers;
+  const coreAlphaScale = isV2 ? CONFIG.renderer.v2CoreAlphaScale : 1;
+  const outerAlphaScale = isV2 ? CONFIG.renderer.v2OuterAlphaScale : 0.25;
+  const lightness = isV2 ? CONFIG.renderer.v2LightnessPct : 72;
 
   for (let i = 0; i < CONFIG.renderer.maxRings; i++) {
     const ring = rings[i];
-    if (!ring.alive) continue;
+    if (!ring.alive || ring.alpha <= CONFIG.renderer.minVisibleAlpha) continue;
 
-    const elapsed = now - ring.bornAt;
-    const t = elapsed / ring.lifetime;
-    if (t >= 1) continue;
-
-    let alpha = (1 - t) * Math.sin(Math.PI * Math.min(t * 4, 1));
-
-    // Flash safety / Reduced motion soft attack ramp
-    if (ring.isSoftSpawn) {
-      const softRamp = Math.min(1, elapsed / CONFIG.safety.reducedMotionSoftAttackMs);
-      alpha *= softRamp;
-      if (reducedMotion) alpha *= 0.75;
-    }
-
-    if (alpha <= 0.005) continue;
-
+    const alpha = ring.alpha;
     const baseLineWidth = CONFIG.renderer.lineWidthPx * dpr;
 
     for (let g = maxGlowLayers - 1; g >= 0; g--) {
       const spread = g * 3 * dpr;
-      const glowAlpha = alpha * (g === 0 ? 1 : 0.25 / g);
+      const glowAlpha = alpha * (g === 0 ? coreAlphaScale : outerAlphaScale / g);
       ctx.beginPath();
       ctx.arc(ring.x, ring.y, Math.max(1, ring.radius - spread * 0.5), 0, Math.PI * 2);
-      ctx.strokeStyle = `hsla(${ring.hue}, 100%, 72%, ${glowAlpha.toFixed(3)})`;
+      ctx.strokeStyle = CONFIG.renderer.colorCacheEnabled
+        ? ringColorCache.getHsla(ring.hue, lightness, glowAlpha)
+        : `hsla(${ring.hue}, 100%, ${lightness}%, ${glowAlpha.toFixed(3)})`;
       ctx.lineWidth = baseLineWidth + spread;
       ctx.stroke();
     }
@@ -585,7 +697,7 @@ function renderFireflies(
   const dtS = dtMs / 1000;
   const reducedMotion = isReducedMotionActive();
 
-  const count = isLowDetailMode
+  const count = ecoState.isLowDetailMode
     ? CONFIG.performance.lowDetailFireflyCount
     : CONFIG.idle.fireflyCount;
 
@@ -619,8 +731,8 @@ function renderFireflies(
 
     if (pulseAlpha <= 0.05) continue;
 
-    const r = f.radius * dpr;
-    const glowR = CONFIG.idle.fireflyGlowRadiusPx * dpr;
+    const r = f.radius * dpr * fireflyScale;
+    const glowR = CONFIG.idle.fireflyGlowRadiusPx * dpr * fireflyScale;
 
     // Soft outer glow aura
     ctx.beginPath();
@@ -634,10 +746,4 @@ function renderFireflies(
     ctx.fillStyle = `hsla(${f.hue}, 100%, 85%, ${(pulseAlpha * 0.9).toFixed(3)})`;
     ctx.fill();
   }
-}
-
-// ─── Easing ───────────────────────────────────────────────────────────────────
-
-function easeOutQuart(t: number): number {
-  return 1 - Math.pow(1 - t, 4);
 }

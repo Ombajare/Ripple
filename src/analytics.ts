@@ -1,104 +1,217 @@
 /**
  * analytics.ts — Privacy-first, local-only analytics.
  *
- * Requirements:
- * • No cookies, no third-party scripts, no personal data, no network calls.
- * • Tracks:
- *   - first_tap_ms: time from page load to first tap
- *   - taps_in_first_30s: total taps within the first 30 seconds of session
- *   - session_length: duration of session in seconds
- *   - reached_2_minutes: whether the session reached 120 seconds
- * • Stores in memory and localStorage (safely wrapped in try/catch).
- * • Provides downloadAnalyticsCSV() for client-side export.
+ * • Zero storage writes in the tap path (recordTap is pure in-memory).
+ * • Flushes on throttle (5 s), pagehide, and visibilitychange -> hidden.
+ * • Merges sessions by id across tabs and caps history at CONFIG.analytics.maxSessions (50).
+ * • Counts only visible time toward session_length_s & reached_2_minutes (schema v2).
+ * • Reads legacy v1 storage non-destructively so old records remain exportable.
  */
 
-export interface SessionRecord {
-  id: string;
-  startTimeIso: string;
-  first_tap_ms: number | null;
-  taps_in_first_30s: number;
-  session_length_s: number;
-  reached_2_minutes: boolean;
+import { CONFIG } from "./config.js";
+import type { StorageLike } from "./settings.js";
+import {
+  ANALYTICS_STORAGE_KEY_V1,
+  ANALYTICS_STORAGE_KEY_V2,
+  createVisibleClock,
+  setClockVisibility,
+  getVisibleElapsedMs,
+  mergeAndCapSessions,
+  buildAnalyticsCsv,
+  type SessionRecord,
+} from "./logic/analyticsStore.js";
+
+export type { SessionRecord } from "./logic/analyticsStore.js";
+
+export interface AnalyticsDeps {
+  storage?: StorageLike | null;
+  now?: () => number;
+  isHidden?: () => boolean;
+  sessionId?: string;
+  startTimeIso?: string;
 }
 
-const STORAGE_KEY = "ripple_local_analytics_v1";
+export function createAnalyticsManager(deps: AnalyticsDeps = {}) {
+  const nowFn = deps.now ?? (() => performance.now());
+  const isHiddenFn =
+    deps.isHidden ?? (() => (typeof document !== "undefined" ? document.hidden : false));
 
-// Session start references
-const sessionStartPerf = performance.now();
-const sessionStartDate = new Date();
+  const startDate = new Date();
+  const randSuffix = Math.random().toString(36).slice(2, 7);
+  const currentSession: SessionRecord = {
+    schemaVersion: 2,
+    session_length_metric: "visible_seconds",
+    id: deps.sessionId ?? `session_${startDate.getTime()}_${randSuffix}`,
+    startTimeIso: deps.startTimeIso ?? startDate.toISOString(),
+    first_tap_ms: null,
+    taps_in_first_30s: 0,
+    session_length_s: 0,
+    reached_2_minutes: false,
+  };
 
-// Current in-memory session record
-const currentSession: SessionRecord = {
-  id: `session_${sessionStartDate.getTime()}`,
-  startTimeIso: sessionStartDate.toISOString(),
-  first_tap_ms: null,
-  taps_in_first_30s: 0,
-  session_length_s: 0,
-  reached_2_minutes: false,
-};
+  const clock = createVisibleClock(nowFn(), isHiddenFn());
+  let dirty = false;
+  let throttleTimer: number | null = null;
+  let lastFlushedLengthSec = -1;
 
-// Historical session records
-let allSessions: SessionRecord[] = [];
+  function resolveStore(): StorageLike | null {
+    if (deps.storage !== undefined) return deps.storage;
+    try {
+      return typeof localStorage !== "undefined" ? localStorage : null;
+    } catch {
+      return null;
+    }
+  }
 
-// Initialise storage and listeners
-initStorage();
-startPeriodicSync();
+  function updateSessionMetrics(): void {
+    const visibleMs = getVisibleElapsedMs(clock, nowFn());
+    const elapsedSec = Math.round(visibleMs / 1000);
+    currentSession.session_length_s = elapsedSec;
+    if (elapsedSec >= 120) {
+      currentSession.reached_2_minutes = true;
+    }
+  }
 
-// ─── Public API ───────────────────────────────────────────────────────────────
+  function readMergedSessions(): SessionRecord[] {
+    updateSessionMetrics();
+    const store = resolveStore();
+    let v2Raw: string | null = null;
+    let v1Raw: string | null = null;
+    if (store) {
+      try {
+        v2Raw = store.getItem(ANALYTICS_STORAGE_KEY_V2);
+        v1Raw = store.getItem(ANALYTICS_STORAGE_KEY_V1);
+      } catch {
+        /* blocked storage */
+      }
+    }
+    return mergeAndCapSessions(v2Raw, v1Raw, currentSession, CONFIG.analytics.maxSessions);
+  }
 
-/**
- * Record a user tap for analytics.
- */
+  function flush(): SessionRecord[] {
+    if (throttleTimer !== null) {
+      clearTimeout(throttleTimer);
+      throttleTimer = null;
+    }
+    const merged = readMergedSessions();
+    const store = resolveStore();
+    if (store) {
+      try {
+        store.setItem(ANALYTICS_STORAGE_KEY_V2, JSON.stringify(merged));
+      } catch {
+        /* blocked / quota exceeded */
+      }
+    }
+    dirty = false;
+    lastFlushedLengthSec = currentSession.session_length_s;
+    return merged;
+  }
+
+  function scheduleFlush(): void {
+    if (throttleTimer !== null || typeof window === "undefined") return;
+    throttleTimer = window.setTimeout(() => {
+      throttleTimer = null;
+      updateSessionMetrics();
+      if (dirty || currentSession.session_length_s !== lastFlushedLengthSec) {
+        flush();
+      }
+    }, CONFIG.analytics.flushIntervalMs);
+  }
+
+  function recordTap(): void {
+    const now = nowFn();
+    const visibleMs = getVisibleElapsedMs(clock, now);
+
+    if (currentSession.first_tap_ms === null) {
+      currentSession.first_tap_ms = Math.round(visibleMs);
+    }
+    if (visibleMs <= 30_000) {
+      currentSession.taps_in_first_30s++;
+    }
+
+    updateSessionMetrics();
+    dirty = true;
+    scheduleFlush();
+  }
+
+  function handleVisibilityChange(hidden = isHiddenFn()): void {
+    setClockVisibility(clock, hidden, nowFn());
+    updateSessionMetrics();
+    if (hidden) {
+      flush();
+    } else {
+      scheduleFlush();
+    }
+  }
+
+  function handlePageHide(): void {
+    setClockVisibility(clock, true, nowFn());
+    flush();
+  }
+
+  function getCurrentSession(): Readonly<SessionRecord> {
+    updateSessionMetrics();
+    return { ...currentSession };
+  }
+
+  function getAllSessions(): SessionRecord[] {
+    return readMergedSessions();
+  }
+
+  function attachLifecycle(): () => void {
+    if (typeof window === "undefined" || typeof document === "undefined") return () => {};
+    const onVis = () => handleVisibilityChange(document.hidden);
+    const onHide = () => handlePageHide();
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("pagehide", onHide);
+      if (throttleTimer !== null) {
+        clearTimeout(throttleTimer);
+        throttleTimer = null;
+      }
+    };
+  }
+
+  return {
+    recordTap,
+    flush,
+    getCurrentSession,
+    getAllSessions,
+    handleVisibilityChange,
+    handlePageHide,
+    attachLifecycle,
+  };
+}
+
+// ─── Default App Singleton (lazy, zero import-time side effects) ─────────────
+
+let defaultManager: ReturnType<typeof createAnalyticsManager> | null = null;
+
+function getDefaultManager(): ReturnType<typeof createAnalyticsManager> {
+  if (!defaultManager) {
+    defaultManager = createAnalyticsManager();
+    defaultManager.attachLifecycle();
+  }
+  return defaultManager;
+}
+
 export function recordTap(): void {
-  const elapsedMs = performance.now() - sessionStartPerf;
-
-  if (currentSession.first_tap_ms === null) {
-    currentSession.first_tap_ms = Math.round(elapsedMs);
-  }
-
-  if (elapsedMs <= 30_000) {
-    currentSession.taps_in_first_30s++;
-  }
-
-  updateSessionLength();
-  saveSessions();
+  getDefaultManager().recordTap();
 }
 
-/**
- * Returns a copy of the current live session metrics.
- */
 export function getCurrentSession(): Readonly<SessionRecord> {
-  updateSessionLength();
-  return { ...currentSession };
+  return getDefaultManager().getCurrentSession();
 }
 
-/**
- * Generates and downloads the analytics history as a CSV file.
- */
+export function flushAnalytics(): SessionRecord[] {
+  return getDefaultManager().flush();
+}
+
 export function downloadAnalyticsCSV(): void {
-  updateSessionLength();
-  saveSessions();
-
-  const headers = [
-    "session_id",
-    "start_time_iso",
-    "first_tap_ms",
-    "taps_in_first_30s",
-    "session_length_seconds",
-    "reached_2_minutes",
-  ];
-
-  const rows = allSessions.map((s) => [
-    s.id,
-    s.startTimeIso,
-    s.first_tap_ms !== null ? s.first_tap_ms : "",
-    s.taps_in_first_30s,
-    s.session_length_s,
-    s.reached_2_minutes ? "true" : "false",
-  ]);
-
-  const csvLines = [headers.join(","), ...rows.map((r) => r.join(","))];
-  const csvContent = csvLines.join("\r\n");
+  const sessions = getDefaultManager().flush();
+  const csvContent = buildAnalyticsCsv(sessions);
 
   const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
@@ -109,70 +222,4 @@ export function downloadAnalyticsCSV(): void {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
-}
-
-// ─── Storage & Lifecycle ──────────────────────────────────────────────────────
-
-function initStorage(): void {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as SessionRecord[];
-      if (Array.isArray(parsed)) {
-        allSessions = parsed;
-      }
-    }
-  } catch {
-    // localStorage may be blocked or restricted; fallback gracefully to memory-only
-    allSessions = [];
-  }
-
-  // Ensure current session is present in list
-  const existingIndex = allSessions.findIndex((s) => s.id === currentSession.id);
-  if (existingIndex >= 0) {
-    allSessions[existingIndex] = currentSession;
-  } else {
-    allSessions.push(currentSession);
-  }
-
-  saveSessions();
-}
-
-function updateSessionLength(): void {
-  const elapsedSec = Math.round((performance.now() - sessionStartPerf) / 1000);
-  currentSession.session_length_s = elapsedSec;
-  if (elapsedSec >= 120) {
-    currentSession.reached_2_minutes = true;
-  }
-}
-
-function saveSessions(): void {
-  try {
-    const idx = allSessions.findIndex((s) => s.id === currentSession.id);
-    if (idx >= 0) {
-      allSessions[idx] = currentSession;
-    }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(allSessions));
-  } catch {
-    // Storage quota exceeded or blocked; silent catch preserves in-memory operation
-  }
-}
-
-function startPeriodicSync(): void {
-  // Update length every 2 seconds
-  window.setInterval(() => {
-    updateSessionLength();
-    saveSessions();
-  }, 2000);
-
-  // Sync on page unload / hide
-  window.addEventListener("visibilitychange", () => {
-    updateSessionLength();
-    saveSessions();
-  });
-
-  window.addEventListener("beforeunload", () => {
-    updateSessionLength();
-    saveSessions();
-  });
 }

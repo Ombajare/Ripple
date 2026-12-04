@@ -1,135 +1,101 @@
 /**
- * feelTest.ts — 10-person Feel Test mode (?test=1).
+ * feelTest.ts — 10-person Feel Test mode (?test or ?test=1).
  *
- * Requirements:
- * • Activated via ?test=1 in URL query string.
- * • Hidden 2-minute timer: tracks whether the person keeps playing past 2 minutes
- *   without any prompt.
- * • Shows an observation form at the end for the tester/observer to log:
- *   - "smiled / said one more / neither"
- *   - optional qualitative notes
- *   - whether they played past 2 minutes
- * • Saves locally in memory & localStorage (wrapped in try/catch).
- * • Client-side CSV export function.
+ * • 2-minute timer starts on each tester's first tap (not page load).
+ * • Reactions are multi-select checkboxes with none preselected.
+ * • Observation form rebuilds on every open with fresh metrics.
+ * • All per-tester state (including timer & prompt button) resets on submit.
+ * • Versioned storage (v2) migrates legacy v1 records non-destructively.
+ * • CSV cells starting with = + - @ are neutralized before download.
  */
 
-import { getCurrentSession } from "./analytics.js";
+import { isEditableTarget } from "./logic/inputGesture.js";
+import {
+  FEEL_TEST_STORAGE_KEY_V1,
+  FEEL_TEST_STORAGE_KEY_V2,
+  migrateFeelTestRecords,
+  buildFeelTestCsv,
+  type FeelTestObservationV2,
+} from "./logic/feelTestLogic.js";
 
-export interface FeelTestObservation {
-  id: string;
-  testerId: string;
-  timestampIso: string;
-  sessionDurationSec: number;
-  firstTapMs: number | null;
-  tapsInFirst30s: number;
-  totalTaps: number;
-  playedPast2Min: boolean;
-  tapsPast2Min: number;
-  reaction: "smiled" | "said one more" | "neither" | "";
-  notes: string;
-}
-
-const STORAGE_KEY = "ripple_feel_test_records_v1";
+export type FeelTestObservation = FeelTestObservationV2;
 
 let isTestModeActive = false;
-let sessionStartPerf = performance.now();
+let testerReadyTime = performance.now();
+let firstTapPerf: number | null = null;
+let firstTapMs: number | null = null;
+let tapsInFirst30s = 0;
 const tapTimestamps: number[] = [];
 
+let twoMinTimerId: number | null = null;
 let pastTwoMinutesReached = false;
 let playedPastTwoMinutes = false;
 let tapsAfterTwoMinutes = 0;
 
-let testHistory: FeelTestObservation[] = [];
+let testHistory: FeelTestObservationV2[] = [];
 let formContainerEl: HTMLElement | null = null;
 let promptBtnEl: HTMLElement | null = null;
+let keyListenerAttached = false;
 
-// Initialise storage
 loadHistory();
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
-/**
- * Initializes Feel Test mode if ?test=1 is present in the URL.
- */
 export function initFeelTest(): void {
   if (typeof window === "undefined") return;
 
   const params = new URLSearchParams(window.location.search);
-  isTestModeActive = params.get("test") === "1";
+  const val = params.get("test");
+  isTestModeActive = params.has("test") && val !== "0" && val !== "false";
+
+  resetTesterState();
+  loadHistory();
 
   if (!isTestModeActive) return;
 
-  sessionStartPerf = performance.now();
-
-  // Hidden 2-minute timer (120,000 ms)
-  window.setTimeout(() => {
-    pastTwoMinutesReached = true;
-    onTwoMinutesElapsed();
-  }, 120_000);
-
-  // Keyboard shortcut to manually trigger test form: Shift + T
-  window.addEventListener("keydown", (e) => {
-    if (e.shiftKey && e.code === "KeyT") {
-      showObservationForm();
-    }
-  });
+  if (!keyListenerAttached) {
+    keyListenerAttached = true;
+    window.addEventListener("keydown", (e) => {
+      if (!isTestModeActive || isEditableTarget(e.target)) return;
+      if (e.shiftKey && e.code === "KeyT") {
+        showObservationForm();
+      }
+    });
+  }
 }
 
 export function isFeelTestMode(): boolean {
   return isTestModeActive;
 }
 
-/**
- * Record a user tap within feel test tracking.
- */
 export function recordFeelTestTap(): void {
   if (!isTestModeActive) return;
 
   const now = performance.now();
-  tapTimestamps.push(now);
+  if (firstTapPerf === null) {
+    firstTapPerf = now;
+    firstTapMs = Math.round(now - testerReadyTime);
+    startTwoMinuteTimer();
+  }
 
-  const elapsedSec = (now - sessionStartPerf) / 1000;
-  if (elapsedSec > 120) {
+  tapTimestamps.push(now);
+  if (now - firstTapPerf <= 30_000) {
+    tapsInFirst30s++;
+  }
+  if (now - firstTapPerf >= 120_000) {
     playedPastTwoMinutes = true;
     tapsAfterTwoMinutes++;
   }
 }
 
-/**
- * Exports all feel test observations as a formatted CSV file.
- */
+export function getFeelTestHistory(): readonly FeelTestObservationV2[] {
+  loadHistory();
+  return testHistory;
+}
+
 export function downloadFeelTestCSV(): void {
   loadHistory();
-
-  const headers = [
-    "tester_id",
-    "timestamp_iso",
-    "session_duration_sec",
-    "first_tap_ms",
-    "taps_in_first_30s",
-    "total_taps",
-    "played_past_2_min",
-    "taps_past_2_min",
-    "reaction",
-    "notes",
-  ];
-
-  const rows = testHistory.map((r) => [
-    escapeCsv(r.testerId),
-    r.timestampIso,
-    r.sessionDurationSec,
-    r.firstTapMs !== null ? r.firstTapMs : "",
-    r.tapsInFirst30s,
-    r.totalTaps,
-    r.playedPast2Min ? "true" : "false",
-    r.tapsPast2Min,
-    escapeCsv(r.reaction),
-    escapeCsv(r.notes),
-  ]);
-
-  const csvLines = [headers.join(","), ...rows.map((r) => r.join(","))];
-  const csvContent = csvLines.join("\r\n");
-
+  const csvContent = buildFeelTestCsv(testHistory);
   const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -143,14 +109,34 @@ export function downloadFeelTestCSV(): void {
 
 // ─── Hidden Timer & Observation Form ──────────────────────────────────────────
 
-function onTwoMinutesElapsed(): void {
-  // If the user tapped after 2m or is currently active, mark as true
-  if (tapsAfterTwoMinutes > 0) {
-    playedPastTwoMinutes = true;
-  }
+function startTwoMinuteTimer(): void {
+  if (twoMinTimerId !== null) clearTimeout(twoMinTimerId);
+  twoMinTimerId = window.setTimeout(() => {
+    twoMinTimerId = null;
+    pastTwoMinutesReached = true;
+    if (tapsAfterTwoMinutes > 0) playedPastTwoMinutes = true;
+    createPromptButton();
+  }, 120_000);
+}
 
-  // Show a discreet button at bottom-right for the tester/observer
-  createPromptButton();
+function resetTesterState(): void {
+  if (twoMinTimerId !== null) {
+    clearTimeout(twoMinTimerId);
+    twoMinTimerId = null;
+  }
+  testerReadyTime = performance.now();
+  firstTapPerf = null;
+  firstTapMs = null;
+  tapsInFirst30s = 0;
+  tapTimestamps.length = 0;
+  pastTwoMinutesReached = false;
+  playedPastTwoMinutes = false;
+  tapsAfterTwoMinutes = 0;
+
+  if (promptBtnEl) {
+    promptBtnEl.remove();
+    promptBtnEl = null;
+  }
 }
 
 function createPromptButton(): void {
@@ -162,8 +148,8 @@ function createPromptButton(): void {
 
   Object.assign(btn.style, {
     position: "fixed",
-    bottom: "20px",
-    right: "20px",
+    bottom: "calc(20px + env(safe-area-inset-bottom, 0px))",
+    right: "calc(20px + env(safe-area-inset-right, 0px))",
     background: "rgba(24, 24, 32, 0.85)",
     backdropFilter: "blur(10px)",
     WebkitBackdropFilter: "blur(10px)",
@@ -171,7 +157,7 @@ function createPromptButton(): void {
     borderRadius: "9999px",
     color: "#a5e3ff",
     padding: "10px 18px",
-    fontSize: "13px",
+    fontSize: "14px",
     fontWeight: "600",
     cursor: "pointer",
     zIndex: "9000",
@@ -179,8 +165,6 @@ function createPromptButton(): void {
     display: "inline-flex",
     alignItems: "center",
     gap: "8px",
-    transition: "all 0.2s ease",
-    animation: "fadeIn 0.5s ease",
   });
 
   btn.addEventListener("pointerdown", (e) => e.stopPropagation());
@@ -195,15 +179,15 @@ function createPromptButton(): void {
 
 export function showObservationForm(): void {
   if (formContainerEl) {
-    formContainerEl.style.display = "flex";
-    return;
+    formContainerEl.remove();
+    formContainerEl = null;
   }
 
-  const session = getCurrentSession();
-  const totalSec = Math.round((performance.now() - sessionStartPerf) / 1000);
+  loadHistory();
+  const totalSec =
+    firstTapPerf !== null ? Math.round((performance.now() - firstTapPerf) / 1000) : 0;
   const nextTesterNum = testHistory.length + 1;
 
-  // Determine if played past 2 minutes
   if (pastTwoMinutesReached && tapsAfterTwoMinutes > 0) {
     playedPastTwoMinutes = true;
   }
@@ -223,11 +207,16 @@ export function showObservationForm(): void {
     justifyContent: "center",
     alignItems: "center",
     zIndex: "99999",
-    padding: "16px",
+    paddingTop: "calc(16px + env(safe-area-inset-top, 0px))",
+    paddingRight: "calc(16px + env(safe-area-inset-right, 0px))",
+    paddingBottom: "calc(16px + env(safe-area-inset-bottom, 0px))",
+    paddingLeft: "calc(16px + env(safe-area-inset-left, 0px))",
     boxSizing: "border-box",
+    touchAction: "auto",
+    userSelect: "text",
+    WebkitUserSelect: "text",
   });
 
-  // Stop events from reaching canvas
   container.addEventListener("pointerdown", (e) => e.stopPropagation());
   container.addEventListener("click", (e) => e.stopPropagation());
 
@@ -245,13 +234,12 @@ export function showObservationForm(): void {
     ">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
         <h2 style="margin: 0; font-size: 18px; font-weight: 600; color: #a5e3ff;">📋 Feel Test Observation</h2>
-        <button id="ft-close-btn" style="background: none; border: none; color: #94a3b8; font-size: 18px; cursor: pointer;">✕</button>
+        <button id="ft-close-btn" type="button" aria-label="Close observation form" style="background: none; border: none; color: #cbd5e1; font-size: 18px; cursor: pointer;">✕</button>
       </div>
 
-      <!-- Live metrics summary -->
       <div style="background: rgba(255,255,255,0.04); border-radius: 8px; padding: 12px; margin-bottom: 16px; font-size: 12px; line-height: 1.6;">
         <div style="display: flex; justify-content: space-between;">
-          <span style="color: #94a3b8;">Session duration:</span>
+          <span style="color: #94a3b8;">Play duration (from 1st tap):</span>
           <span style="font-weight: 600;">${Math.floor(totalSec / 60)}m ${totalSec % 60}s</span>
         </div>
         <div style="display: flex; justify-content: space-between;">
@@ -260,15 +248,15 @@ export function showObservationForm(): void {
         </div>
         <div style="display: flex; justify-content: space-between;">
           <span style="color: #94a3b8;">Kept playing past 2 min without prompt:</span>
-          <span style="font-weight: 600; color: ${playedPastTwoMinutes ? '#4ade80' : '#f87171'};">
-            ${playedPastTwoMinutes ? 'YES (' + tapsAfterTwoMinutes + ' taps past 2m)' : 'NO'}
+          <span style="font-weight: 600; color: ${playedPastTwoMinutes ? "#4ade80" : "#f87171"};">
+            ${playedPastTwoMinutes ? "YES (" + tapsAfterTwoMinutes + " taps past 2m)" : "NO"}
           </span>
         </div>
       </div>
 
       <form id="ft-form" style="display: flex; flex-direction: column; gap: 14px;">
         <div>
-          <label style="display: block; font-size: 12px; font-weight: 500; color: #cbd5e1; margin-bottom: 6px;">Tester Identifier:</label>
+          <label for="ft-tester-id" style="display: block; font-size: 12px; font-weight: 500; color: #cbd5e1; margin-bottom: 6px;">Tester Identifier:</label>
           <input type="text" id="ft-tester-id" value="Tester #${nextTesterNum}" style="
             width: 100%;
             background: rgba(255,255,255,0.06);
@@ -276,34 +264,36 @@ export function showObservationForm(): void {
             border-radius: 8px;
             padding: 8px 12px;
             color: #fff;
-            font-size: 13px;
+            font-size: 14px;
             box-sizing: border-box;
             outline: none;
+            user-select: text;
+            -webkit-user-select: text;
           "/>
         </div>
 
         <div>
-          <label style="display: block; font-size: 12px; font-weight: 500; color: #cbd5e1; margin-bottom: 6px;">
-            Tester Reaction:
-          </label>
+          <span style="display: block; font-size: 12px; font-weight: 500; color: #cbd5e1; margin-bottom: 6px;">
+            Tester Reactions (select all that apply):
+          </span>
           <div style="display: flex; gap: 8px;">
             <label style="flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 10px 4px; font-size: 12px; cursor: pointer;">
-              <input type="radio" name="ft-reaction" value="smiled" checked style="accent-color: #38bdf8;"/>
+              <input type="checkbox" name="ft-reaction" value="smiled" style="accent-color: #38bdf8;"/>
               smiled
             </label>
             <label style="flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 10px 4px; font-size: 12px; cursor: pointer;">
-              <input type="radio" name="ft-reaction" value="said one more" style="accent-color: #38bdf8;"/>
+              <input type="checkbox" name="ft-reaction" value="said one more" style="accent-color: #38bdf8;"/>
               said one more
             </label>
             <label style="flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 10px 4px; font-size: 12px; cursor: pointer;">
-              <input type="radio" name="ft-reaction" value="neither" style="accent-color: #38bdf8;"/>
+              <input type="checkbox" name="ft-reaction" value="neither" style="accent-color: #38bdf8;"/>
               neither
             </label>
           </div>
         </div>
 
         <div>
-          <label style="display: block; font-size: 12px; font-weight: 500; color: #cbd5e1; margin-bottom: 6px;">
+          <label for="ft-notes" style="display: block; font-size: 12px; font-weight: 500; color: #cbd5e1; margin-bottom: 6px;">
             Optional Qualitative Notes:
           </label>
           <textarea id="ft-notes" rows="3" placeholder="Quotes, physical demeanor, volume changes, comments on harmony..." style="
@@ -313,11 +303,13 @@ export function showObservationForm(): void {
             border-radius: 8px;
             padding: 8px 12px;
             color: #fff;
-            font-size: 12px;
+            font-size: 14px;
             font-family: inherit;
             box-sizing: border-box;
             outline: none;
             resize: vertical;
+            user-select: text;
+            -webkit-user-select: text;
           "></textarea>
         </div>
 
@@ -329,10 +321,9 @@ export function showObservationForm(): void {
             border: none;
             border-radius: 8px;
             padding: 10px;
-            font-size: 13px;
+            font-size: 14px;
             font-weight: 600;
             cursor: pointer;
-            transition: background 0.15s;
           ">💾 Save Record</button>
 
           <button type="button" id="ft-csv-btn" style="
@@ -341,14 +332,14 @@ export function showObservationForm(): void {
             border: 1px solid rgba(255,255,255,0.18);
             border-radius: 8px;
             padding: 10px 14px;
-            font-size: 13px;
+            font-size: 14px;
             font-weight: 500;
             cursor: pointer;
           ">📊 CSV Export</button>
         </div>
 
         <div id="ft-save-msg" style="display: none; font-size: 12px; color: #4ade80; text-align: center; margin-top: 4px;">
-          ✓ Observation saved locally!
+          ✓ Observation saved locally! Ready for next tester.
         </div>
       </form>
     </div>
@@ -357,48 +348,52 @@ export function showObservationForm(): void {
   document.body.appendChild(container);
   formContainerEl = container;
 
-  // Form close
   document.getElementById("ft-close-btn")?.addEventListener("click", () => {
-    container.style.display = "none";
+    container.remove();
+    formContainerEl = null;
   });
 
-  // CSV button
   document.getElementById("ft-csv-btn")?.addEventListener("click", () => {
     downloadFeelTestCSV();
   });
 
-  // Form submit
   document.getElementById("ft-form")?.addEventListener("submit", (e) => {
     e.preventDefault();
-    const testerId = (document.getElementById("ft-tester-id") as HTMLInputElement)?.value || `Tester #${nextTesterNum}`;
-    const reactionRadio = document.querySelector('input[name="ft-reaction"]:checked') as HTMLInputElement;
-    const reaction = (reactionRadio?.value || "neither") as FeelTestObservation["reaction"];
+    const testerId =
+      (document.getElementById("ft-tester-id") as HTMLInputElement)?.value ||
+      `Tester #${nextTesterNum}`;
+    const checked = Array.from(
+      container.querySelectorAll('input[name="ft-reaction"]:checked'),
+    ) as HTMLInputElement[];
+    const reactions = checked.map((c) => c.value);
     const notes = (document.getElementById("ft-notes") as HTMLTextAreaElement)?.value || "";
 
-    const record: FeelTestObservation = {
-      id: `feeltest_${Date.now()}`,
+    const record: FeelTestObservationV2 = {
+      schemaVersion: 2,
+      id: `feeltest_${Date.now()}_${nextTesterNum}`,
       testerId,
       timestampIso: new Date().toISOString(),
       sessionDurationSec: totalSec,
-      firstTapMs: session.first_tap_ms,
-      tapsInFirst30s: session.taps_in_first_30s,
+      firstTapMs,
+      tapsInFirst30s,
       totalTaps: tapTimestamps.length,
       playedPast2Min: playedPastTwoMinutes,
       tapsPast2Min: tapsAfterTwoMinutes,
-      reaction,
+      reactions,
       notes,
     };
 
     testHistory.push(record);
     saveHistory();
+    resetTesterState();
 
     const saveMsg = document.getElementById("ft-save-msg");
     if (saveMsg) saveMsg.style.display = "block";
 
-    setTimeout(() => {
-      container.style.display = "none";
-      if (promptBtnEl) promptBtnEl.style.display = "none";
-    }, 1200);
+    window.setTimeout(() => {
+      container.remove();
+      if (formContainerEl === container) formContainerEl = null;
+    }, 800);
   });
 }
 
@@ -406,11 +401,9 @@ export function showObservationForm(): void {
 
 function loadHistory(): void {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) testHistory = parsed;
-    }
+    const v2Raw = localStorage.getItem(FEEL_TEST_STORAGE_KEY_V2);
+    const v1Raw = localStorage.getItem(FEEL_TEST_STORAGE_KEY_V1);
+    testHistory = migrateFeelTestRecords(v2Raw, v1Raw);
   } catch {
     testHistory = [];
   }
@@ -418,13 +411,6 @@ function loadHistory(): void {
 
 function saveHistory(): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(testHistory));
+    localStorage.setItem(FEEL_TEST_STORAGE_KEY_V2, JSON.stringify(testHistory));
   } catch {}
-}
-
-function escapeCsv(value: string): string {
-  if (value.includes(",") || value.includes('"') || value.includes("\n")) {
-    return `"${value.replace(/"/g, '""')}"`;
-  }
-  return value;
 }

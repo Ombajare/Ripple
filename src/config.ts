@@ -103,6 +103,14 @@ export const CONFIG = {
     lowDetailGlowLayers: 1,
     /** Reduced fireflies count in low detail mode. */
     lowDetailFireflyCount: 6,
+    /** Maximum devicePixelRatio while eco / low-detail mode is active. */
+    ecoMaxDpr: 1.5,
+    /** Exit eco mode when smoothed frame time stays at or below this threshold (ms). */
+    recoveryFrameTimeThresholdMs: 18,
+    /** Continuous duration (ms) below recovery threshold required to exit eco mode. */
+    recoveryDurationThresholdMs: 3_000,
+    /** Minimum cooldown (ms) between eco-mode transitions to prevent flapping. */
+    transitionCooldownMs: 5_000,
   },
 
   // ─── Audio Synthesis Engine ───────────────────────────────────────────────
@@ -110,21 +118,96 @@ export const CONFIG = {
     maxVoices: 24,
     attackS: 0.006,
     releaseS: 1.9,
-    peakGain: 0.32,
+    peakGain: 0.24,
     osc2TriangleAtten: 0.12,
     evictFadeS: 0.05,
     masterLpFreq: 15_000,
-    limiterThresholdDb: -6,
+    limiterThresholdDb: -3,
     limiterRatio: 20,
+    masterGainDefault: 0.8,
     cutoffTopHz: 7_000,
     cutoffBottomHz: 350,
     reverbWetTop: 0.06,
     reverbWetBottom: 0.8,
-    speedScale: 0.004,
-    volumeMin: 0.3,
+    /** Drag velocity (screen short-sides / sec) mapping to floor & ceiling. */
+    dragSpeedFloor: 0.15,
+    dragSpeedCeiling: 3.0,
+    /** Normalized voice volume floor (slow drag), default (tap), and ceiling (fast drag). */
+    volumeMin: 0.25,
+    volumeDefault: 0.75,
     volumeMax: 1.0,
     irDurationS: 2.8,
     irDecay: 2.3,
+    /** Shorter reverb IR duration (s) used only while eco mode is active. */
+    ecoIrDurationS: 1.0,
+    /** Defer reverb IR generation off the first-tap / first-frame critical path. */
+    deferredIrEnabled: true,
+    /** Use 5-node voice graph (PeriodicWave + folded dry gain). */
+    fiveNodeVoiceEnabled: true,
+    /** Use navigator.audioSession.type = 'playback' on iOS Safari where supported. */
+    useAudioSessionPlayback: true,
+  },
+
+  // ─── Input & Drag Dynamics ────────────────────────────────────────────────
+  input: {
+    /** Minimum interval between drag-spawned rings/notes in milliseconds. */
+    dragSpawnIntervalMs: 95,
+    /** Minimum travel distance as a fraction of screen short side to emit a drag note. */
+    dragSpawnMinDistanceRatio: 0.04,
+    /** Velocity smoothing window in milliseconds. */
+    sampleWindowMs: 80,
+  },
+
+  // ─── Local Analytics ──────────────────────────────────────────────────────
+  analytics: {
+    /** Maximum number of historical sessions retained in localStorage. */
+    maxSessions: 50,
+    /** Throttle interval (ms) for flushing analytics to localStorage. */
+    flushIntervalMs: 5_000,
+  },
+
+  // ─── HUD & Quiet Settings ─────────────────────────────────────────────────
+  hud: {
+    /** Auto-fade delay (ms) after play/inactivity when popover is closed. */
+    fadeDelayMs: 3_000,
+    /** Set false to keep the quiet settings button always opaque. */
+    autoFadeEnabled: true,
+  },
+
+  // ─── Kids Edition (ages 1–4) ──────────────────────────────────────────────
+  kids: {
+    /** Kids mode is on by default; `?kids=0` restores the original experience. */
+    enabledByDefault: true,
+    /** Kids mode never starts louder than this master volume (0..1). */
+    maxStartVolume: 0.6,
+    /** Master low-pass ceiling in Hz (softer, no shrill highs). */
+    masterLpHz: 6_000,
+    /** Characters on screen at once (normal / eco mode). */
+    maxCharacters: 5,
+    ecoMaxCharacters: 3,
+    /** Base character size as a fraction of the screen's short side. */
+    characterSizeFactor: 0.26,
+    /** Character-sound rate limit; taps over the limit fall back to the soft note. */
+    sfxMaxPerSecond: 3,
+    sfxMinGapMs: 220,
+    /** A bigger "surprise" moment happens every N character taps, N random in range. */
+    surpriseMinTaps: 5,
+    surpriseMaxTaps: 9,
+    /** Pond wakes sooner when nobody is touching it. */
+    idleTimeoutMs: 6_000,
+    autoRippleMinIntervalMs: 3_500,
+    autoRippleMaxIntervalMs: 6_500,
+    /** Fireflies are bigger and easier to see. */
+    fireflyScale: 2.2,
+    /** Parent area: press-and-hold time, and how long settings stay unlocked. */
+    parentHoldMs: 3_000,
+    parentOpenMs: 120_000,
+    /** Length of the gentle dim-down before the pond falls asleep. */
+    sleepDrowsyMs: 25_000,
+    /** Tiny butterflies drifting across the pond. */
+    ambientButterflies: 3,
+    /** Day-pond background colour (RGB). */
+    pondDayRgb: [10, 78, 110],
   },
 
   // ─── Visual Renderer ──────────────────────────────────────────────────────
@@ -134,8 +217,24 @@ export const CONFIG = {
     lifetimeMaxMs: 6_000,
     maxRadiusFactor: 0.42,
     lineWidthPx: 1.5,
+    /** Ring alpha curve toggle: 'v2' stays visible full life; 'legacy' fades at t=0.25. */
+    ringFadeCurve: "v2" as "legacy" | "v2",
     fadeAlpha: 0.04,
+    fadeAlphaV2: 0.12,
     standardGlowLayers: 3,
+    v2GlowLayers: 2,
+    v2CoreAlphaScale: 0.65,
+    v2OuterAlphaScale: 0.18,
+    v2LightnessPct: 68,
+    minVisibleAlpha: 0.005,
+    dprCapEnabled: true,
+    maxDpr: 2,
+    /** Debounce window (ms) for window resize events so storms don't wipe the canvas. */
+    resizeDebounceMs: 150,
+    /** Reuse activeRings array across frames (false falls back to per-frame array). */
+    zeroAllocRingLoop: true,
+    /** Cache quantized hsla strings across frames (false falls back to template strings). */
+    colorCacheEnabled: true,
   },
 } as const;
 

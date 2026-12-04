@@ -15,25 +15,39 @@
 import { CONFIG } from "./config.js";
 import { SCALES, DEFAULT_SCALE_ID } from "./scales.js";
 import type { ScalePreset } from "./scales.js";
+import {
+  velocityToVolume,
+  selectVoiceSlot,
+  activateVoiceSlot,
+  releaseVoiceSlot,
+  type ManagedVoiceSlot,
+} from "./logic/audioMath.js";
+import {
+  shouldResumeAudio,
+  shouldShowSoundOff,
+  configureAudioSession,
+  createIdempotentResumer,
+} from "./logic/audioLifecycle.js";
+import {
+  buildScaledTriangleWaveCoeffs,
+  fillReverbChannelRecurrence,
+} from "./logic/reverbIr.js";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface VoiceNodes {
   osc1: OscillatorNode;
   osc2: OscillatorNode;
-  osc2Atten: GainNode;
-  mixGain: GainNode;
   envGain: GainNode;
   voiceLP: BiquadFilterNode;
-  dryGain: GainNode;
   sendGain: GainNode;
+  osc2Atten?: GainNode;
+  mixGain?: GainNode;
+  dryGain?: GainNode;
+  isSoftSineOnly?: boolean;
 }
 
-interface Voice {
-  alive: boolean;
-  bornAt: number;
-  nodes: VoiceNodes | null;
-}
+type Voice = ManagedVoiceSlot<VoiceNodes>;
 
 interface QueuedNote {
   freq: number;
@@ -52,13 +66,22 @@ let ctx: AudioContext | null = null;
 
 let masterBus: GainNode | null = null;
 let masterLP: BiquadFilterNode | null = null;
+let masterGain: GainNode | null = null;
 let limiter: DynamicsCompressorNode | null = null;
 let reverb: ConvolverNode | null = null;
 let reverbReturn: GainNode | null = null;
+let scaledTriangleWave: PeriodicWave | null = null;
+let fullIrBuffer: AudioBuffer | null = null;
+let ecoIrBuffer: AudioBuffer | null = null;
+let audioEcoMode = false;
+let irTimer: number | null = null;
+let currentMasterVolume: number = CONFIG.audio.masterGainDefault;
+let masterLpHz: number = CONFIG.audio.masterLpFreq;
 
 const pool: Voice[] = [];
 const noteQueue: QueuedNote[] = [];
 let schedulerTimer: number | null = null;
+let voiceBirthSeq = 0;
 
 let activeScale: ScalePreset =
   SCALES.find((s) => s.id === DEFAULT_SCALE_ID) ?? SCALES[0]!;
@@ -67,6 +90,18 @@ let magneticTimingEnabled: boolean = CONFIG.timing.magneticEnabledDefault;
 
 // Rate-limiting timestamps for interference reward
 const interferenceTimestamps: number[] = [];
+
+export type AudioStateListener = (isSoundOffVisible: boolean, state: string) => void;
+
+let audioStateListener: AudioStateListener | null = null;
+let hasEverRun = false;
+let unlockGraceElapsed = false;
+let unlockGraceTimer: number | null = null;
+let lifecycleCleanup: (() => void) | null = null;
+
+const resumeIfNeeded = createIdempotentResumer(() => {
+  notifyAudioState();
+});
 
 export interface PingResult {
   freq: number;
@@ -103,10 +138,40 @@ export function getAudioLatencies(): { baseLatencyMs: number; outputLatencyMs: n
 }
 
 /**
- * Initializes the audio subsystem if needed (or warms up on user interaction).
+ * Initializes the shared audio lifecycle listeners (pointerup, click, visibilitychange)
+ * and iOS audioSession where supported. Does not create AudioContext before a user gesture.
  */
-export function initAudio(): void {
-  ensureCtx();
+export function initAudio(onStateChange?: AudioStateListener): () => void {
+  audioStateListener = onStateChange ?? null;
+  applyPlaybackAudioSession();
+
+  if (lifecycleCleanup) {
+    return lifecycleCleanup;
+  }
+
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return () => {};
+  }
+
+  window.addEventListener("pointerup", handleAudioLifecycleEvent, true);
+  window.addEventListener("click", handleAudioLifecycleEvent, true);
+  document.addEventListener("visibilitychange", handleAudioLifecycleEvent);
+
+  lifecycleCleanup = () => {
+    window.removeEventListener("pointerup", handleAudioLifecycleEvent, true);
+    window.removeEventListener("click", handleAudioLifecycleEvent, true);
+    document.removeEventListener("visibilitychange", handleAudioLifecycleEvent);
+    if (unlockGraceTimer !== null) {
+      clearTimeout(unlockGraceTimer);
+      unlockGraceTimer = null;
+    }
+    if (irTimer !== null) {
+      clearTimeout(irTimer);
+      irTimer = null;
+    }
+    lifecycleCleanup = null;
+  };
+  return lifecycleCleanup;
 }
 
 /**
@@ -138,6 +203,64 @@ export function getActiveScaleId(): string {
 }
 
 /**
+ * Switches reverb impulse response between full and lighter eco-mode durations.
+ */
+export function setAudioEcoMode(isEco: boolean): void {
+  audioEcoMode = isEco;
+  if (ctx && reverb && irTimer === null) {
+    reverb.buffer = getOrBuildIR(ctx, isEco);
+  }
+}
+
+/**
+ * Sets master output volume (0..1), clamped safely. No UI slider yet (ships in B1).
+ */
+export function setMasterVolume(gain: number): number {
+  const clamped = clamp01(Number.isFinite(gain) ? gain : CONFIG.audio.masterGainDefault);
+  currentMasterVolume = clamped;
+  if (masterGain && ctx) {
+    masterGain.gain.setTargetAtTime(clamped, ctx.currentTime, 0.015);
+  }
+  return currentMasterVolume;
+}
+
+export function getMasterVolume(): number {
+  return currentMasterVolume;
+}
+
+/**
+ * Sets the master low-pass ceiling in Hz (Kids Edition lowers it to keep sound soft).
+ */
+export function setMasterLowpass(hz: number): void {
+  if (!Number.isFinite(hz) || hz < 500) return;
+  masterLpHz = hz;
+  if (masterLP && ctx) masterLP.frequency.setTargetAtTime(hz, ctx.currentTime, 0.02);
+}
+
+/** Shared audio graph handles for lazily-loaded instrument voices (Kids Edition). */
+export interface InstrumentBus {
+  ctx: AudioContext;
+  /** Dry input of the master chain (low-pass → gain → limiter). */
+  out: AudioNode;
+  /** Reverb send input. */
+  send: AudioNode;
+  /** Start time: magnetic-grid snapped when rhythm assist is on, otherwise now. */
+  startTime: number;
+}
+
+export function getInstrumentBus(): InstrumentBus | null {
+  const audioCtx = ensureCtx();
+  if (!audioCtx || !masterBus || !reverb) return null;
+  const now = audioCtx.currentTime;
+  return {
+    ctx: audioCtx,
+    out: masterBus,
+    send: reverb,
+    startTime: findMagneticGridTime(now) ?? now,
+  };
+}
+
+/**
  * Calculates musical note frequency for a given normalized horizontal coordinate (0..1).
  */
 export function getFrequencyForX(xNorm: number): number {
@@ -160,8 +283,9 @@ export function playPing(
   y: number,
   width: number,
   height: number,
-  speed: number,
+  normalizedSpeed: number | null,
   volumeMultiplier = 1.0,
+  isDrag = false,
 ): PingResult | null {
   const audioCtx = ensureCtx();
   if (!audioCtx) return null;
@@ -174,10 +298,14 @@ export function playPing(
   const cutoff = lerp(CONFIG.audio.cutoffTopHz, CONFIG.audio.cutoffBottomHz, yN);
   const reverbWet = lerp(CONFIG.audio.reverbWetTop, CONFIG.audio.reverbWetBottom, yN);
 
-  const rawVol = clamp(
-    CONFIG.audio.volumeMin + speed * CONFIG.audio.speedScale,
+  const rawVol = velocityToVolume(
+    normalizedSpeed,
+    isDrag,
     CONFIG.audio.volumeMin,
+    CONFIG.audio.volumeDefault,
     CONFIG.audio.volumeMax,
+    CONFIG.audio.dragSpeedFloor,
+    CONFIG.audio.dragSpeedCeiling,
   );
   const volume = rawVol * volumeMultiplier;
 
@@ -194,17 +322,15 @@ export function playPing(
     releaseS: CONFIG.audio.releaseS,
   });
 
-  const baseLatencyMs = (audioCtx.baseLatency || 0) * 1000;
-  const outputLatencyMs =
-    ((audioCtx as unknown as { outputLatency?: number }).outputLatency || 0) * 1000;
-  const schedulingDelayMs = Math.max(0, targetTime - now) * 1000;
+  const { baseLatencyMs, outputLatencyMs } = getAudioLatencies();
+  const schedulingDelayMs = Math.round(Math.max(0, targetTime - now) * 10000) / 10;
 
   return {
     freq,
     scheduledTime: targetTime,
-    schedulingDelayMs: Math.round(schedulingDelayMs * 10) / 10,
-    baseLatencyMs: Math.round(baseLatencyMs * 10) / 10,
-    outputLatencyMs: Math.round(outputLatencyMs * 10) / 10,
+    schedulingDelayMs,
+    baseLatencyMs,
+    outputLatencyMs,
   };
 }
 
@@ -330,31 +456,125 @@ function processLookaheadQueue(): void {
 
 // ─── Graph Construction & Voice Lifecycle ─────────────────────────────────────
 
+function applyPlaybackAudioSession(): void {
+  const nav =
+    typeof navigator !== "undefined"
+      ? (navigator as unknown as { audioSession?: { type?: string } })
+      : undefined;
+  configureAudioSession(nav, CONFIG.audio.useAudioSessionPlayback);
+}
+
+function notifyAudioState(): void {
+  if (!ctx) {
+    audioStateListener?.(false, "uninitialized");
+    return;
+  }
+  if (ctx.state === "running") {
+    hasEverRun = true;
+    unlockGraceElapsed = true;
+    if (unlockGraceTimer !== null) {
+      clearTimeout(unlockGraceTimer);
+      unlockGraceTimer = null;
+    }
+  }
+  const showOff = shouldShowSoundOff(true, ctx.state, hasEverRun, unlockGraceElapsed);
+  audioStateListener?.(showOff, ctx.state);
+}
+
+function isDocHidden(): boolean {
+  return typeof document !== "undefined" && document.hidden;
+}
+
+function syncOrResumeCtx(audioCtx: AudioContext, isHidden: boolean): void {
+  if (shouldResumeAudio(audioCtx.state, isHidden)) {
+    void resumeIfNeeded(audioCtx, isHidden, applyPlaybackAudioSession);
+  } else {
+    notifyAudioState();
+  }
+}
+
+/**
+ * Shared visibility & gesture lifecycle handler.
+ * F6 (suspend-when-hidden) will hook into the document.hidden branch here.
+ */
+function handleAudioLifecycleEvent(event?: Event): void {
+  if (isDocHidden()) {
+    // Reserved for F6: suspend-when-hidden
+    notifyAudioState();
+    return;
+  }
+
+  const isUserGesture = event?.type === "pointerup" || event?.type === "click";
+  if (!ctx) {
+    if (isUserGesture) ensureCtx();
+    return;
+  }
+
+  syncOrResumeCtx(ctx, false);
+}
+
 function ensureCtx(): AudioContext | null {
   if (!ctx) {
+    applyPlaybackAudioSession();
     try {
       ctx = new AudioContext();
     } catch {
       return null;
     }
+    ctx.addEventListener?.("statechange", notifyAudioState);
     buildMasterGraph(ctx);
     startScheduler();
+
+    if (ctx.state !== "running" && typeof window !== "undefined") {
+      unlockGraceElapsed = false;
+      unlockGraceTimer = window.setTimeout(() => {
+        unlockGraceElapsed = true;
+        unlockGraceTimer = null;
+        notifyAudioState();
+      }, 150);
+    }
   }
 
-  if (ctx.state === "suspended") {
-    ctx.resume().catch(() => {});
-  }
+  syncOrResumeCtx(ctx, isDocHidden());
   return ctx;
 }
 
+function getOrBuildIR(audioCtx: AudioContext, isEco: boolean): AudioBuffer {
+  if (isEco) {
+    if (!ecoIrBuffer) {
+      ecoIrBuffer = generateIR(audioCtx, CONFIG.audio.ecoIrDurationS, CONFIG.audio.irDecay);
+    }
+    return ecoIrBuffer;
+  }
+  if (!fullIrBuffer) {
+    fullIrBuffer = generateIR(audioCtx, CONFIG.audio.irDurationS, CONFIG.audio.irDecay);
+  }
+  return fullIrBuffer;
+}
+
 function buildMasterGraph(audioCtx: AudioContext): void {
-  // Synthesised impulse response reverb (no sample files)
+  if (typeof audioCtx.createPeriodicWave === "function") {
+    const { real, imag } = buildScaledTriangleWaveCoeffs(CONFIG.audio.osc2TriangleAtten);
+    scaledTriangleWave = audioCtx.createPeriodicWave(real, imag);
+  } else {
+    scaledTriangleWave = null;
+  }
+
+  // Synthesised impulse response reverb (deferred off the first-tap critical path)
   reverb = audioCtx.createConvolver();
-  reverb.buffer = generateIR(
-    audioCtx,
-    CONFIG.audio.irDurationS,
-    CONFIG.audio.irDecay,
-  );
+  fullIrBuffer = null;
+  ecoIrBuffer = null;
+  if (CONFIG.audio.deferredIrEnabled && typeof window !== "undefined") {
+    if (irTimer !== null) clearTimeout(irTimer);
+    irTimer = window.setTimeout(() => {
+      irTimer = null;
+      if (ctx === audioCtx && reverb) {
+        reverb.buffer = getOrBuildIR(audioCtx, audioEcoMode);
+      }
+    }, 0);
+  } else {
+    reverb.buffer = getOrBuildIR(audioCtx, audioEcoMode);
+  }
 
   reverbReturn = audioCtx.createGain();
   reverbReturn.gain.value = 1.0;
@@ -365,8 +585,12 @@ function buildMasterGraph(audioCtx: AudioContext): void {
   // Gentle high-frequency roll-off
   masterLP = audioCtx.createBiquadFilter();
   masterLP.type = "lowpass";
-  masterLP.frequency.value = CONFIG.audio.masterLpFreq;
+  masterLP.frequency.value = masterLpHz;
   masterLP.Q.value = 0.5;
+
+  // Master volume gain stage (placed before protective limiter)
+  masterGain = audioCtx.createGain();
+  masterGain.gain.value = currentMasterVolume;
 
   // Near-brick-wall limiter to protect ears during dense overlapping play
   limiter = audioCtx.createDynamicsCompressor();
@@ -379,7 +603,8 @@ function buildMasterGraph(audioCtx: AudioContext): void {
   reverb.connect(reverbReturn);
   reverbReturn.connect(masterBus);
   masterBus.connect(masterLP);
-  masterLP.connect(limiter);
+  masterLP.connect(masterGain);
+  masterGain.connect(limiter);
   limiter.connect(audioCtx.destination);
 }
 
@@ -396,51 +621,76 @@ function buildAndPlayVoice(
   osc1.frequency.value = freq;
 
   const osc2 = audioCtx.createOscillator();
-  osc2.type = "triangle";
   osc2.frequency.value = freq;
   osc2.detune.value = (Math.random() - 0.5) * 6; // ±3 cents warmth
 
-  const osc2Atten = audioCtx.createGain();
-  osc2Atten.gain.value = isSoftSineOnly ? 0.0 : CONFIG.audio.osc2TriangleAtten;
-
-  const mixGain = audioCtx.createGain();
-  mixGain.gain.value = 1.0;
-
   const envGain = audioCtx.createGain();
   const startTime = Math.max(audioCtx.currentTime, time);
-
-  // Set gain curve
-  envGain.gain.setValueAtTime(0.0001, startTime);
-  envGain.gain.linearRampToValueAtTime(
-    CONFIG.audio.peakGain * volume,
-    startTime + attackS,
-  );
-  envGain.gain.exponentialRampToValueAtTime(0.0001, startTime + attackS + releaseS);
+  const dryFactor = Math.max(0.05, 1.0 - reverbWet * 0.65);
 
   const voiceLP = audioCtx.createBiquadFilter();
   voiceLP.type = "lowpass";
   voiceLP.frequency.value = cutoff;
   voiceLP.Q.value = 0.8;
 
-  const dryGain = audioCtx.createGain();
-  dryGain.gain.value = Math.max(0.05, 1.0 - reverbWet * 0.65);
-
   const sendGain = audioCtx.createGain();
-  sendGain.gain.value = reverbWet;
 
-  // Signal graph
-  osc1.connect(mixGain);
-  if (!isSoftSineOnly) {
-    osc2.connect(osc2Atten);
-    osc2Atten.connect(mixGain);
+  let nodes: VoiceNodes;
+  if (CONFIG.audio.fiveNodeVoiceEnabled) {
+    // 5-node voice graph: osc1, osc2 (PeriodicWave), envGain, voiceLP, sendGain
+    if (!isSoftSineOnly) {
+      if (scaledTriangleWave && typeof osc2.setPeriodicWave === "function") {
+        osc2.setPeriodicWave(scaledTriangleWave);
+      } else {
+        osc2.type = "triangle";
+      }
+      osc2.connect(envGain);
+    }
+    osc1.connect(envGain);
+
+    envGain.gain.setValueAtTime(0.0001, startTime);
+    envGain.gain.linearRampToValueAtTime(
+      CONFIG.audio.peakGain * volume * dryFactor,
+      startTime + attackS,
+    );
+    envGain.gain.exponentialRampToValueAtTime(0.0001, startTime + attackS + releaseS);
+
+    sendGain.gain.value = reverbWet / dryFactor;
+    envGain.connect(voiceLP);
+    voiceLP.connect(masterBus!);
+    voiceLP.connect(sendGain);
+    sendGain.connect(reverb!);
+
+    nodes = { osc1, osc2, envGain, voiceLP, sendGain, isSoftSineOnly };
+  } else {
+    osc2.type = "triangle";
+    const osc2Atten = audioCtx.createGain();
+    osc2Atten.gain.value = isSoftSineOnly ? 0.0 : CONFIG.audio.osc2TriangleAtten;
+    const mixGain = audioCtx.createGain();
+    mixGain.gain.value = 1.0;
+
+    envGain.gain.setValueAtTime(0.0001, startTime);
+    envGain.gain.linearRampToValueAtTime(CONFIG.audio.peakGain * volume, startTime + attackS);
+    envGain.gain.exponentialRampToValueAtTime(0.0001, startTime + attackS + releaseS);
+
+    const dryGain = audioCtx.createGain();
+    dryGain.gain.value = dryFactor;
+    sendGain.gain.value = reverbWet;
+
+    osc1.connect(mixGain);
+    if (!isSoftSineOnly) {
+      osc2.connect(osc2Atten);
+      osc2Atten.connect(mixGain);
+    }
+    mixGain.connect(envGain);
+    envGain.connect(voiceLP);
+    voiceLP.connect(dryGain);
+    voiceLP.connect(sendGain);
+    dryGain.connect(masterBus!);
+    sendGain.connect(reverb!);
+
+    nodes = { osc1, osc2, osc2Atten, mixGain, envGain, voiceLP, dryGain, sendGain, isSoftSineOnly };
   }
-  mixGain.connect(envGain);
-  envGain.connect(voiceLP);
-  voiceLP.connect(dryGain);
-  voiceLP.connect(sendGain);
-
-  dryGain.connect(masterBus!);
-  sendGain.connect(reverb!);
 
   const totalDuration = attackS + releaseS + 0.1;
   osc1.start(startTime);
@@ -448,65 +698,53 @@ function buildAndPlayVoice(
   osc1.stop(startTime + totalDuration);
   if (!isSoftSineOnly) osc2.stop(startTime + totalDuration);
 
-  const nodes: VoiceNodes = {
-    osc1,
-    osc2,
-    osc2Atten,
-    mixGain,
-    envGain,
-    voiceLP,
-    dryGain,
-    sendGain,
-  };
-
-  voice.nodes = nodes;
-  voice.alive = true;
-  voice.bornAt = performance.now();
+  const gen = activateVoiceSlot(voice, nodes, ++voiceBirthSeq);
 
   osc1.onended = () => {
     disconnectVoiceNodes(nodes);
-    voice.alive = false;
-    voice.nodes = null;
+    releaseVoiceSlot(voice, nodes, gen);
   };
 }
 
 function disconnectVoiceNodes(n: VoiceNodes): void {
-  try { n.osc1.disconnect(); } catch {}
-  try { n.osc2.disconnect(); } catch {}
-  try { n.osc2Atten.disconnect(); } catch {}
-  try { n.mixGain.disconnect(); } catch {}
-  try { n.envGain.disconnect(); } catch {}
-  try { n.voiceLP.disconnect(); } catch {}
-  try { n.dryGain.disconnect(); } catch {}
-  try { n.sendGain.disconnect(); } catch {}
+  const list: Array<AudioNode | undefined> = [
+    n.osc1, n.osc2, n.envGain, n.voiceLP, n.sendGain, n.osc2Atten, n.mixGain, n.dryGain,
+  ];
+  for (const node of list) {
+    if (!node) continue;
+    try { node.disconnect(); } catch {}
+  }
 }
 
 function acquireVoice(): Voice {
-  for (const v of pool) {
-    if (!v.alive) return v;
+  const decision = selectVoiceSlot(pool, CONFIG.audio.maxVoices);
+  if (decision.kind === "reuse") {
+    return pool[decision.index]!;
   }
-
-  if (pool.length < CONFIG.audio.maxVoices) {
-    const v: Voice = { alive: false, bornAt: 0, nodes: null };
+  if (decision.kind === "grow") {
+    const v: Voice = { alive: false, bornAt: 0, generation: 0, nodes: null };
     pool.push(v);
     return v;
   }
 
   // Evict oldest voice with smooth 50ms fade
-  let oldest = pool[0]!;
-  for (const v of pool) {
-    if (v.bornAt < oldest.bornAt) oldest = v;
-  }
+  const oldest = pool[decision.index]!;
 
   if (oldest.nodes && ctx) {
     const t = ctx.currentTime;
     const env = oldest.nodes.envGain;
-    env.gain.cancelScheduledValues(t);
-    env.gain.setValueAtTime(env.gain.value, t);
+    if (typeof env.gain.cancelAndHoldAtTime === "function") {
+      env.gain.cancelAndHoldAtTime(t);
+    } else {
+      env.gain.cancelScheduledValues(t);
+      env.gain.setValueAtTime(Math.max(0.0001, env.gain.value), t);
+    }
     env.gain.linearRampToValueAtTime(0.0001, t + CONFIG.audio.evictFadeS);
     const stopAt = t + CONFIG.audio.evictFadeS + 0.01;
     try { oldest.nodes.osc1.stop(stopAt); } catch {}
-    try { oldest.nodes.osc2.stop(stopAt); } catch {}
+    if (!oldest.nodes.isSoftSineOnly) {
+      try { oldest.nodes.osc2.stop(stopAt); } catch {}
+    }
   }
 
   oldest.alive = false;
@@ -525,15 +763,7 @@ function generateIR(
   const buf = audioCtx.createBuffer(2, len, sr);
 
   for (let ch = 0; ch < 2; ch++) {
-    const data = buf.getChannelData(ch);
-    for (let i = 0; i < len; i++) {
-      const env = Math.pow(1 - i / len, decay);
-      data[i] = (Math.random() * 2 - 1) * env;
-    }
-    // Pre-delay smoothing
-    for (let i = 1; i < 64 && i < len; i++) {
-      data[i] = data[i]! * 0.1 + (data[i - 1] ?? 0) * 0.9;
-    }
+    fillReverbChannelRecurrence(buf.getChannelData(ch), decay);
   }
   return buf;
 }
@@ -558,10 +788,6 @@ function lerp(a: number, b: number, t: number): number {
 
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
 }
 
 function clampInt(v: number, lo: number, hi: number): number {

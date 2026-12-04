@@ -14,6 +14,13 @@
     <link rel="apple-touch-icon" href="/icon.svg" />
     
     <title>Ripple</title>
+    <script>
+      /* Kids Edition is the default; ?kids=0 restores the original. Mirrors CONFIG.kids.enabledByDefault. */
+      try {
+        var k = new URLSearchParams(location.search).get("kids");
+        if (k !== "0" && k !== "false") document.documentElement.classList.add("kids");
+      } catch (e) {}
+    </script>
     <style>
       /* Reset & full-screen dark canvas */
       *, *::before, *::after {
@@ -26,6 +33,7 @@
         width: 100%;
         height: 100%;
         overflow: hidden;
+        overscroll-behavior: none;
         background: #000;
         user-select: none;
         -webkit-user-select: none;
@@ -38,6 +46,9 @@
         width: 100%;
         height: 100%;
         touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
         cursor: crosshair;
       }
 
@@ -88,38 +99,66 @@
       /* Non-intrusive floating settings HUD */
       #hud {
         position: fixed;
-        top: 14px;
-        right: 14px;
+        top: calc(14px + env(safe-area-inset-top, 0px));
+        right: calc(14px + env(safe-area-inset-right, 0px));
         display: flex;
-        flex-wrap: wrap;
+        flex-direction: column;
+        align-items: flex-end;
         gap: 8px;
         z-index: 10;
+        pointer-events: none;
+        max-width: calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+        touch-action: manipulation;
+      }
+
+      #hud-bar {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        align-items: center;
+        gap: 8px;
         pointer-events: auto;
       }
 
       .hud-btn {
-        background: rgba(18, 18, 22, 0.65);
+        background: rgba(18, 18, 22, 0.85);
         backdrop-filter: blur(8px);
         -webkit-backdrop-filter: blur(8px);
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        color: rgba(255, 255, 255, 0.85);
-        padding: 6px 12px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        color: #f1f5f9;
+        min-height: 44px;
+        min-width: 44px;
+        padding: 8px 14px;
         border-radius: 9999px;
-        font-size: 12px;
+        font-size: 14px;
         font-weight: 500;
         letter-spacing: 0.02em;
         cursor: pointer;
-        outline: none;
-        transition: all 0.18s ease;
+        touch-action: manipulation;
+        transition: opacity 0.25s ease, background 0.18s ease, border-color 0.18s ease, transform 0.18s ease;
         display: inline-flex;
         align-items: center;
-        gap: 5px;
+        justify-content: center;
+        gap: 6px;
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
       }
 
-      .hud-btn:hover {
-        background: rgba(30, 30, 38, 0.85);
-        border-color: rgba(255, 255, 255, 0.28);
+      button:focus-visible,
+      input:focus-visible,
+      textarea:focus-visible {
+        outline: 2px solid #7dd3fc !important;
+        outline-offset: 2px;
+      }
+
+      .hud-btn.faded {
+        opacity: 0.28;
+      }
+
+      .hud-btn:hover,
+      .hud-btn:focus-visible {
+        opacity: 1;
+        background: rgba(30, 30, 38, 0.94);
+        border-color: rgba(255, 255, 255, 0.35);
         color: #fff;
         transform: translateY(-1px);
       }
@@ -128,22 +167,23 @@
         transform: translateY(0);
       }
 
-      .hud-btn.active {
-        border-color: rgba(120, 210, 255, 0.45);
-        color: #a5e3ff;
+      .hud-btn.warning {
+        border-color: rgba(255, 180, 80, 0.65);
+        color: #ffd28a;
       }
 
       .hud-badge {
-        background: rgba(12, 12, 14, 0.45);
+        background: rgba(12, 12, 16, 0.85);
         backdrop-filter: blur(6px);
-        border: 1px solid rgba(255, 255, 255, 0.07);
-        color: rgba(255, 255, 255, 0.5);
-        padding: 6px 10px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        color: #e2e8f0;
+        min-height: 44px;
+        padding: 8px 12px;
         border-radius: 9999px;
-        font-size: 11px;
+        font-size: 14px;
         display: inline-flex;
         align-items: center;
-        gap: 5px;
+        gap: 6px;
       }
 
       .hud-indicator {
@@ -156,37 +196,340 @@
       .hud-indicator.low {
         background: #facc15;
       }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      .settings-popover {
+        width: 280px;
+        max-width: calc(100vw - 24px);
+        max-height: calc(100vh - 84px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+        overflow-y: auto;
+        background: rgba(14, 16, 22, 0.92);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 16px;
+        padding: 14px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+        pointer-events: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        color: #f1f5f9;
+      }
+
+      .setting-group {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .setting-label {
+        font-size: 14px;
+        font-weight: 600;
+        color: #cbd5e1;
+      }
+
+      .volume-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 44px;
+      }
+
+      #slider-volume {
+        flex: 1;
+        min-width: 90px;
+        min-height: 44px;
+        accent-color: #7dd3fc;
+        cursor: pointer;
+      }
+
+      .volume-value {
+        min-width: 44px;
+        text-align: right;
+        font-size: 14px;
+        color: #f1f5f9;
+      }
+
+      .choice-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .choice-btn {
+        min-height: 44px;
+        min-width: 44px;
+        padding: 8px 12px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        background: rgba(255, 255, 255, 0.08);
+        color: #f1f5f9;
+        cursor: pointer;
+        font-size: 14px;
+        touch-action: manipulation;
+      }
+
+      .choice-btn.selected {
+        background: rgba(125, 211, 252, 0.22);
+        border-color: #7dd3fc;
+        color: #ffffff;
+        font-weight: 600;
+      }
+
+      /* ───────── Kids Edition (ages 1–4) ───────── */
+      .kids-only { display: none; }
+      html.kids .kids-only { display: flex; }
+
+      /* Settings stay behind the parent area (press and hold) */
+      html.kids #btn-settings { display: none; }
+      html.kids.parent-open #btn-settings { display: inline-flex; }
+
+      /* No reading needed: a hopping frog and an expanding ring say "tap me" */
+      .notice-frog { display: none; }
+      html.kids .notice-text { display: none; }
+      html.kids #first-run-notice {
+        background: none;
+        border: none;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+        padding: 0;
+      }
+      html.kids .notice-frog {
+        display: block;
+        width: clamp(130px, 30vmin, 240px);
+        height: auto;
+        animation: frogHop 1.7s ease-in-out infinite;
+      }
+      html.kids #first-run-notice::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        margin: auto;
+        width: clamp(130px, 30vmin, 240px);
+        height: clamp(130px, 30vmin, 240px);
+        border-radius: 50%;
+        border: 4px solid rgba(255, 255, 255, 0.55);
+        animation: noticeRing 1.7s ease-out infinite;
+      }
+      @keyframes frogHop {
+        0%, 100% { transform: translateY(0) scale(1, 1); }
+        45% { transform: translateY(-12%) scale(0.97, 1.05); }
+        60% { transform: translateY(0) scale(1.05, 0.95); }
+      }
+      @keyframes noticeRing {
+        0% { transform: scale(0.7); opacity: 0.8; }
+        100% { transform: scale(1.7); opacity: 0; }
+      }
+
+      /* Parent area: small, quiet, needs a 3-second press and hold */
+      #parent-zone {
+        display: none;
+        position: fixed;
+        top: calc(10px + env(safe-area-inset-top, 0px));
+        right: calc(10px + env(safe-area-inset-right, 0px));
+        width: 56px;
+        height: 56px;
+        padding: 0;
+        z-index: 12;
+        align-items: center;
+        justify-content: center;
+        border: none;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.12);
+        color: rgba(255, 255, 255, 0.7);
+        opacity: 0.6;
+        cursor: pointer;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+      }
+      html.kids #parent-zone { display: flex; }
+      html.kids.parent-open #parent-zone { display: none; }
+      #parent-zone svg { width: 44px; height: 44px; pointer-events: none; }
+      #pz-progress {
+        transform: rotate(-90deg);
+        transform-origin: 22px 22px;
+        stroke-dasharray: 119.4;
+        stroke-dashoffset: 119.4;
+      }
+
+      /* Bedtime: the pond dims, then sleeps until a grown-up wakes it */
+      #sleep-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 11;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 1s linear;
+        background:
+          radial-gradient(2px 2px at 18% 24%, #fff, transparent),
+          radial-gradient(2px 2px at 78% 18%, #fff, transparent),
+          radial-gradient(3px 3px at 64% 40%, #dbe7ff, transparent),
+          radial-gradient(2px 2px at 30% 62%, #fff, transparent),
+          radial-gradient(2px 2px at 86% 70%, #dbe7ff, transparent),
+          radial-gradient(3px 3px at 12% 82%, #fff, transparent),
+          radial-gradient(ellipse at 50% 35%, #1b2a6b 0%, #0a1230 72%);
+      }
+      #sleep-overlay.asleep { pointer-events: auto; }
+      .sleep-scene { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3vmin; }
+      .sleep-moon { width: 20vmin; height: 20vmin; }
+      .sleep-turtle { width: 34vmin; height: auto; animation: breathe 4.2s ease-in-out infinite; }
+      .sleep-z {
+        position: absolute;
+        right: -6vmin;
+        bottom: 26vmin;
+        color: #cfe0ff;
+        font-weight: 700;
+        font-size: 7vmin;
+        opacity: 0;
+        animation: floatZ 4s ease-in infinite;
+      }
+      .sleep-z.z2 { right: -12vmin; bottom: 32vmin; font-size: 5.5vmin; animation-delay: 1.3s; }
+      .sleep-z.z3 { right: -17vmin; bottom: 37vmin; font-size: 4vmin; animation-delay: 2.6s; }
+      #sleep-overlay.still .sleep-turtle,
+      #sleep-overlay.still .sleep-z { animation: none; }
+      #sleep-overlay.still .sleep-z { opacity: 0.7; }
+      @keyframes breathe {
+        0%, 100% { transform: scale(1); }
+        50% { transform: scale(1.04); }
+      }
+      @keyframes floatZ {
+        0% { opacity: 0; transform: translateY(0); }
+        25% { opacity: 0.85; }
+        100% { opacity: 0; transform: translateY(-9vmin); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html.kids .notice-frog,
+        html.kids #first-run-notice::before,
+        .sleep-turtle,
+        .sleep-z { animation: none; }
+        .sleep-z { opacity: 0.7; }
+      }
+
+      .kids-note {
+        font-size: 14px;
+        line-height: 1.4;
+        color: #cbd5e1;
+      }
     </style>
   </head>
   <body>
-    <canvas id="canvas"></canvas>
+    <canvas
+      id="canvas"
+      role="application"
+      aria-label="Ripple generative audio canvas. Tap or drag anywhere to create ripples and notes."
+    ></canvas>
 
     <!-- First-run screen sound notice -->
     <div id="first-run-notice">
-      <span>Tap anywhere. Sound on.</span>
+      <span class="notice-text">Tap anywhere. Sound on.</span>
+      <img class="notice-frog" src="/characters/frog.svg" alt="" width="200" height="200" />
+    </div>
+
+    <!-- Kids Edition: parent area (press and hold 3 s) and bedtime screen -->
+    <button id="parent-zone" type="button" aria-label="For grown-ups: press and hold for 3 seconds to open settings">
+      <svg viewBox="0 0 44 44" aria-hidden="true">
+        <circle cx="22" cy="22" r="19" fill="none" stroke="rgba(255,255,255,0.25)" stroke-width="3" />
+        <circle id="pz-progress" cx="22" cy="22" r="19" fill="none" stroke="#7dd3fc" stroke-width="3.5" stroke-linecap="round" />
+        <circle cx="22" cy="22" r="5" fill="none" stroke="currentColor" stroke-width="2.4" />
+        <path d="M22 11.5v4M22 28.5v4M11.5 22h4M28.5 22h4M14.6 14.6l2.8 2.8M26.6 26.6l2.8 2.8M14.6 29.4l2.8-2.8M26.6 17.4l2.8-2.8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+      </svg>
+    </button>
+
+    <div id="sleep-overlay" aria-hidden="true" hidden>
+      <div class="sleep-scene">
+        <svg class="sleep-moon" viewBox="0 0 120 120">
+          <path d="M78 14a48 48 0 1 0 28 76A40 40 0 0 1 78 14z" fill="#FFE9A8" />
+        </svg>
+        <img class="sleep-turtle" src="/characters/turtle.svg" alt="" width="200" height="200" />
+        <span class="sleep-z">z</span><span class="sleep-z z2">z</span><span class="sleep-z z3">z</span>
+      </div>
     </div>
 
     <!-- Settings & Status HUD -->
     <div id="hud">
-      <button id="btn-magnetic" class="hud-btn active" title="Toggle magnetic quantization on eighth-note grid">
-        <span>🧲</span><span id="label-magnetic">Grid: ON</span>
-      </button>
+      <div id="hud-bar">
+        <button id="badge-sound-off" class="hud-btn warning" style="display: none;" aria-label="Sound is paused or interrupted. Tap to resume." title="Sound is paused or interrupted — tap to resume">
+          <span aria-hidden="true">🔇</span><span>Sound off</span>
+        </button>
 
-      <button id="btn-motion" class="hud-btn" title="Cycle motion mode: Auto, Reduced, or Standard">
-        <span>🌊</span><span id="label-motion">Motion: Auto</span>
-      </button>
+        <div id="badge-perf" class="hud-badge" style="display: none;" aria-label="Performance status" title="Adaptive performance engine">
+          <span id="indicator-perf" class="hud-indicator"></span>
+          <span id="label-perf">60 fps</span>
+        </div>
 
-      <button id="btn-scale" class="hud-btn" title="Cycle musical scale">
-        <span>🎵</span><span id="label-scale">Major Pentatonic</span>
-      </button>
+        <button id="btn-debug" class="hud-btn" style="display: none;" aria-label="Toggle telemetry debug panel" title="Toggle debug telemetry panel (?debug=1)">
+          <span aria-hidden="true">🛠️</span>
+        </button>
 
-      <button id="btn-debug" class="hud-btn" title="Toggle debug telemetry panel (or 3-finger tap / ?debug=1)">
-        <span>🛠️</span>
-      </button>
+        <button id="btn-settings" class="hud-btn" aria-label="Sound and motion settings" aria-expanded="false" aria-controls="settings-popover" title="Sound & motion settings">
+          <span aria-hidden="true">⚙️</span><span>Settings</span>
+        </button>
+      </div>
 
-      <div id="badge-perf" class="hud-badge" title="Adaptive performance engine">
-        <span id="indicator-perf" class="hud-indicator"></span>
-        <span id="label-perf">60 fps</span>
+      <div id="settings-popover" class="settings-popover" role="region" aria-label="Sound and motion settings" hidden>
+        <div class="setting-group">
+          <label for="slider-volume" class="setting-label">Volume</label>
+          <div class="volume-row">
+            <input id="slider-volume" type="range" min="0" max="100" step="1" value="80" aria-label="Master volume" />
+            <span id="label-volume" class="volume-value">80%</span>
+            <button id="btn-mute" type="button" class="choice-btn" aria-label="Mute sound" aria-pressed="false">Mute</button>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-label">Scale</div>
+          <div id="group-scale" class="choice-row">
+            <button type="button" class="choice-btn" data-scale="major_pentatonic">Major Pentatonic</button>
+            <button type="button" class="choice-btn" data-scale="raga_bhoopali">Raga Bhoopali</button>
+            <button type="button" class="choice-btn" data-scale="hirajoshi">Japanese Hirajoshi</button>
+            <button type="button" class="choice-btn" data-scale="blues">Minor Blues</button>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-label">Rhythm assist</div>
+          <div id="group-rhythm" class="choice-row">
+            <button type="button" class="choice-btn" data-rhythm="on">On</button>
+            <button type="button" class="choice-btn" data-rhythm="off">Off</button>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-label">Gentle motion</div>
+          <div id="group-motion" class="choice-row">
+            <button type="button" class="choice-btn" data-motion="auto">Auto</button>
+            <button type="button" class="choice-btn" data-motion="reduced">Reduced</button>
+            <button type="button" class="choice-btn" data-motion="standard">Full</button>
+          </div>
+        </div>
+
+        <div class="setting-group kids-only">
+          <div class="setting-label">Pond</div>
+          <div id="group-pond" class="choice-row">
+            <button type="button" class="choice-btn" data-pond="day">Day</button>
+            <button type="button" class="choice-btn" data-pond="night">Night</button>
+          </div>
+        </div>
+
+        <div class="setting-group kids-only">
+          <div class="setting-label">Bedtime timer</div>
+          <div id="group-sleep" class="choice-row">
+            <button type="button" class="choice-btn" data-sleep="0">Off</button>
+            <button type="button" class="choice-btn" data-sleep="10">10 min</button>
+            <button type="button" class="choice-btn" data-sleep="20">20 min</button>
+          </div>
+        </div>
+
+        <p class="kids-note kids-only">No sound on an iPhone? Switch off Silent mode (the side switch) and turn the volume up.</p>
       </div>
     </div>
 
