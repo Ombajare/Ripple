@@ -8,7 +8,7 @@ export const KIDS_SETTINGS_KEY_V1 = "ripple_kids_v1";
 
 export type PondTheme = "day" | "night";
 export type KidsWorld = "pond" | "sky" | "underwater";
-export const SLEEP_CHOICES: readonly number[] = [0, 10, 20];
+export const SLEEP_CHOICES: readonly number[] = [0, 10, 20, 30, 45, 60];
 
 export interface KidsSettings {
   schemaVersion: 1;

@@ -1,4 +1,5 @@
 import type { PingResult } from "./audio.js";
+import { rippleEvents } from "./logic/eventBus.js";
 
 type DebugMod = typeof import("./debug.js");
 type FeelTestMod = typeof import("./feelTest.js");
@@ -95,6 +96,10 @@ export function createLazySubsystems(loaders: LazySubsystemLoaders = {}) {
     return analyticsPromise;
   }
 
+  rippleEvents.on("track", (ev) => {
+    void ensureAnalytics().then((m) => m.trackAnalyticsEvent(ev.name, ev.props));
+  });
+
   return {
     initFromQuery(search: string): void {
       if (hasDebugFlag(search)) {
@@ -103,6 +108,9 @@ export function createLazySubsystems(loaders: LazySubsystemLoaders = {}) {
       if (hasFeelTestFlag(search)) {
         feelTestEnabled = true;
         void ensureFeelTest();
+      }
+      if (search.includes("key=") || search.includes("payment_id=")) {
+        void ensureAnalytics();
       }
     },
 

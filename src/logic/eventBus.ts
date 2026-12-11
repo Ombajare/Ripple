@@ -15,10 +15,16 @@ export interface RingsCrossedEvent {
   handled: boolean;
 }
 
+export interface TrackEventPayload {
+  name: string;
+  props?: Record<string, unknown>;
+}
+
 export interface RippleEvents {
   ringBorn: RingBornEvent;
   ringsCrossed: RingsCrossedEvent;
   ecoChanged: { isLowDetail: boolean };
+  track: TrackEventPayload;
 }
 
 type Handler<T> = (payload: T) => void;

@@ -2,7 +2,7 @@
  * Service Worker for Ripple — Offline App Shell Cache.
  */
 
-const CACHE_NAME = "ripple-shell-v5";
+const CACHE_NAME = "ripple-shell-v7";
 
 const PRECACHE_ASSETS = [
   "/",

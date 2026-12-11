@@ -9,6 +9,7 @@
  */
 
 import { getAudioLatencies, getFrequencyForX, type PingResult } from "./audio.js";
+import { rippleEvents } from "./logic/eventBus.js";
 import { CREATURE_DEFINITIONS, WORLD_ENVIRONMENTS } from "./logic/creatureRegistry.js";
 import { transitionCreatureState, type CreatureInstance } from "./logic/creatureState.js";
 import type { WorldEnvironment } from "./logic/creatureTypes.js";
@@ -509,6 +510,12 @@ export function initOrchestra(canvas: HTMLCanvasElement): OrchestraController {
       btn.addEventListener("click", () => {
         activeTab = btn.dataset.tab as OrchestraTab;
         minimized = false;
+        if (activeTab === "rhythm") {
+          rippleEvents.emit("track", {
+            name: "pro_feature_clicked",
+            props: { feature_name: "orchestra_rhythm" },
+          });
+        }
         render();
       });
     });

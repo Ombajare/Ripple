@@ -9,6 +9,7 @@
  */
 
 import { CONFIG } from "./config.js";
+import { rippleEvents } from "./logic/eventBus.js";
 import type { StorageLike } from "./settings.js";
 import {
   ANALYTICS_STORAGE_KEY_V1,
@@ -23,12 +24,109 @@ import {
 
 export type { SessionRecord } from "./logic/analyticsStore.js";
 
+declare const __POSTHOG_KEY__: string | undefined;
+
+interface PosthogLike {
+  __SV?: number;
+  _i?: unknown[];
+  init?: (key: string, opts: Record<string, unknown>) => void;
+  capture?: (event: string, props?: Record<string, unknown>) => void;
+  [k: string]: unknown;
+}
+
+export function isDoNotTrackEnabled(): boolean {
+  if (typeof navigator !== "undefined") {
+    const dnt = navigator.doNotTrack ?? (navigator as unknown as { msDoNotTrack?: string }).msDoNotTrack;
+    if (dnt === "1" || dnt === "yes") return true;
+  }
+  if (typeof window !== "undefined") {
+    const wdnt = (window as unknown as { doNotTrack?: string }).doNotTrack;
+    if (wdnt === "1" || wdnt === "yes") return true;
+  }
+  return false;
+}
+
+function getPosthogKey(override?: string): string {
+  if (override !== undefined) return override;
+  if (typeof __POSTHOG_KEY__ !== "undefined" && __POSTHOG_KEY__) return __POSTHOG_KEY__;
+  try {
+    const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+    return env?.VITE_POSTHOG_KEY ?? "";
+  } catch {
+    return "";
+  }
+}
+
+let posthogInitialized = false;
+
+function initPosthogAsync(key: string): PosthogLike | null {
+  if (!key || typeof window === "undefined" || typeof document === "undefined") {
+    return null;
+  }
+  const win = window as unknown as { posthog?: PosthogLike };
+  if (posthogInitialized && win.posthog) return win.posthog;
+  posthogInitialized = true;
+
+  // Lightweight async stub queue — never blocks initial paint or audio initialization.
+  const stub: unknown[] & PosthogLike =
+    (win.posthog as unknown[] & PosthogLike) ?? ([] as unknown as unknown[] & PosthogLike);
+  if (!stub.__SV) {
+    stub._i = stub._i ?? [];
+    stub.init = (k: string, opts: Record<string, unknown>) => {
+      stub._i!.push([k, opts, "posthog"]);
+    };
+    stub.capture = (...args: unknown[]) => {
+      stub.push(["capture", ...args]);
+    };
+    stub.__SV = 1;
+    win.posthog = stub;
+
+    const script = document.createElement("script");
+    script.async = true;
+    script.src = "https://us-assets.i.posthog.com/static/array.js";
+    document.head?.appendChild(script);
+  }
+
+  stub.init?.(key, {
+    api_host: "https://us.i.posthog.com",
+    autocapture: false,
+    capture_pageview: true,
+    disable_session_recording: true,
+    respect_dnt: true,
+  });
+  return stub;
+}
+
+export function trackEvent(
+  name: string,
+  props?: Record<string, unknown>,
+  keyOverride?: string,
+): boolean {
+  if (isDoNotTrackEnabled()) return false;
+  const key = getPosthogKey(keyOverride);
+  if (key) {
+    const ph = initPosthogAsync(key);
+    ph?.capture?.(name, props);
+    return true;
+  }
+  try {
+    const env = (import.meta as unknown as { env?: { DEV?: boolean } }).env;
+    if (env?.DEV) {
+      console.debug("[analytics]", name, props ?? {});
+    }
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
+
 export interface AnalyticsDeps {
   storage?: StorageLike | null;
   now?: () => number;
   isHidden?: () => boolean;
   sessionId?: string;
   startTimeIso?: string;
+  posthogKey?: string;
 }
 
 export function createAnalyticsManager(deps: AnalyticsDeps = {}) {
@@ -134,12 +232,27 @@ export function createAnalyticsManager(deps: AnalyticsDeps = {}) {
     scheduleFlush();
   }
 
+  let lastSentDurationSec = -1;
+
+  function emitSessionDuration(): void {
+    updateSessionMetrics();
+    if (currentSession.session_length_s !== lastSentDurationSec) {
+      lastSentDurationSec = currentSession.session_length_s;
+      trackEvent(
+        "session_duration",
+        { duration_seconds: currentSession.session_length_s },
+        deps.posthogKey,
+      );
+    }
+  }
+
   function handleVisibilityChange(hidden = isHiddenFn()): void {
     setClockVisibility(clock, hidden, nowFn());
-    updateSessionMetrics();
     if (hidden) {
       flush();
+      emitSessionDuration();
     } else {
+      updateSessionMetrics();
       scheduleFlush();
     }
   }
@@ -147,6 +260,7 @@ export function createAnalyticsManager(deps: AnalyticsDeps = {}) {
   function handlePageHide(): void {
     setClockVisibility(clock, true, nowFn());
     flush();
+    emitSessionDuration();
   }
 
   function getCurrentSession(): Readonly<SessionRecord> {
@@ -162,9 +276,13 @@ export function createAnalyticsManager(deps: AnalyticsDeps = {}) {
     if (typeof window === "undefined" || typeof document === "undefined") return () => {};
     const onVis = () => handleVisibilityChange(document.hidden);
     const onHide = () => handlePageHide();
+    const unsubTrack = rippleEvents.on("track", (ev) => {
+      trackEvent(ev.name, ev.props, deps.posthogKey);
+    });
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("pagehide", onHide);
     return () => {
+      unsubTrack();
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("pagehide", onHide);
       if (throttleTimer !== null) {
@@ -193,6 +311,7 @@ function getDefaultManager(): ReturnType<typeof createAnalyticsManager> {
   if (!defaultManager) {
     defaultManager = createAnalyticsManager();
     defaultManager.attachLifecycle();
+    ensureProLoaded();
   }
   return defaultManager;
 }
@@ -207,6 +326,24 @@ export function getCurrentSession(): Readonly<SessionRecord> {
 
 export function flushAnalytics(): SessionRecord[] {
   return getDefaultManager().flush();
+}
+
+export function trackAnalyticsEvent(name: string, props?: Record<string, unknown>): void {
+  getDefaultManager();
+  trackEvent(name, props);
+}
+
+export function ensureProLoaded(): void {
+  void import("./pro.js").then((m) => m.initProFeatures());
+}
+
+if (
+  typeof document !== "undefined" &&
+  (document.getElementById("settings-popover") ||
+    (typeof location !== "undefined" &&
+      (location.search.includes("key=") || location.search.includes("payment_id="))))
+) {
+  ensureProLoaded();
 }
 
 export function downloadAnalyticsCSV(): void {

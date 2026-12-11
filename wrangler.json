@@ -1,9 +1,26 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "ripple",
+  "main": "src/worker.ts",
   "compatibility_date": "2024-11-01",
   "assets": {
-    "directory": "./dist"
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
   },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ripple-pro",
+      "database_id": "15182186-2600-4ba7-819a-3b74fa02f69d",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "PRO_LICENSES",
+      "id": "0b280ec3216449368f71d6467206009b"
+    }
+  ],
   "previews": {}
 }

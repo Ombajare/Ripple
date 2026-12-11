@@ -14,7 +14,6 @@
  * gesture to toggle the hidden debug panel.
  */
 
-import { CONFIG } from "./config.js";
 import {
   mapClientToCanvas,
   getCanvasScale,
@@ -141,18 +140,18 @@ export function attachInput(
     const lastSpawn = lastDragSpawn.get(e.pointerId);
     if (!lastSpawn) return;
 
-    const minDist = shortSide * CONFIG.input.dragSpawnMinDistanceRatio;
+    const minDist = shortSide * 0.04;
     const dx = x - lastSpawn.x;
     const dy = y - lastSpawn.y;
 
     if (
       dx * dx + dy * dy >= minDist * minDist &&
-      now - lastSpawn.t >= CONFIG.input.dragSpawnIntervalMs
+      now - lastSpawn.t >= 95
     ) {
       const normSpeed = computeNormalizedDragVelocity(
         moveHistory.get(e.pointerId),
         now,
-        CONFIG.input.sampleWindowMs,
+        80,
         shortSide,
       );
       lastDragSpawn.set(e.pointerId, { x, y, t: now });

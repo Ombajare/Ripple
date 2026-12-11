@@ -11,13 +11,6 @@ export const CONFIG = {
     /** Beats per minute. */
     bpm: 70,
     /**
-     * Eighth-note grid step duration in seconds: 60 / (bpm * 2).
-     * At 70 BPM: ~0.42857 s (~428.6 ms per eighth-note step).
-     */
-    get stepDurationS(): number {
-      return 60 / (this.bpm * 2);
-    },
-    /**
      * Light swing ratio (0 = straight grid, 0.08 = ~54/46 light swing).
      * Off-beats (odd eighth notes) are delayed by swingRatio * stepDurationS.
      */
@@ -148,30 +141,12 @@ export const CONFIG = {
     useAudioSessionPlayback: true,
   },
 
-  // ─── Input & Drag Dynamics ────────────────────────────────────────────────
-  input: {
-    /** Minimum interval between drag-spawned rings/notes in milliseconds. */
-    dragSpawnIntervalMs: 95,
-    /** Minimum travel distance as a fraction of screen short side to emit a drag note. */
-    dragSpawnMinDistanceRatio: 0.04,
-    /** Velocity smoothing window in milliseconds. */
-    sampleWindowMs: 80,
-  },
-
   // ─── Local Analytics ──────────────────────────────────────────────────────
   analytics: {
     /** Maximum number of historical sessions retained in localStorage. */
     maxSessions: 50,
     /** Throttle interval (ms) for flushing analytics to localStorage. */
     flushIntervalMs: 5_000,
-  },
-
-  // ─── HUD & Quiet Settings ─────────────────────────────────────────────────
-  hud: {
-    /** Auto-fade delay (ms) after play/inactivity when popover is closed. */
-    fadeDelayMs: 3_000,
-    /** Set false to keep the quiet settings button always opaque. */
-    autoFadeEnabled: true,
   },
 
   // ─── Kids Edition (ages 1–4) ──────────────────────────────────────────────

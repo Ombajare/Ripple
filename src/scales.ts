@@ -49,6 +49,20 @@ export const SCALES: readonly ScalePreset[] = [
     rootMidi: 57, // A3
     octaves: 2,
   },
+  {
+    id: "tibetan_bowl",
+    name: "Tibetan Singing Bowl",
+    semitones: [0, 7, 12, 14],
+    rootMidi: 48, // C3 — deep resonant drone/chime intervals
+    octaves: 2,
+  },
+  {
+    id: "kalimba_pentatonic",
+    name: "Kalimba Pentatonic",
+    semitones: [0, 2, 4, 7, 9],
+    rootMidi: 65, // F4 — warm thumb-piano pentatonic
+    octaves: 2,
+  },
 ] as const;
 
 export const DEFAULT_SCALE_ID = "major_pentatonic";

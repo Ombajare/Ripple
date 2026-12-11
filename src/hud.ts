@@ -14,6 +14,7 @@ import {
   togglePopover,
   wakeHud,
 } from "./logic/hudState";
+import { rippleEvents } from "./logic/eventBus";
 import {
   getMotionPreference,
   getPerformanceState,
@@ -22,7 +23,10 @@ import {
 } from "./renderer";
 import { getSettings, saveSettings } from "./settings";
 
-export function setupHUD(onToggleDebug?: () => void): () => void {
+export function setupHUD(
+  onToggleDebug?: () => void,
+  onOpenSettings?: () => void,
+): () => void {
   const hud = document.getElementById("hud");
   if (!hud) return () => {};
 
@@ -67,11 +71,11 @@ export function setupHUD(onToggleDebug?: () => void): () => void {
 
   const armFadeTimer = () => {
     clearFadeTimer();
-    if (!CONFIG.hud.autoFadeEnabled || state.popoverOpen) return;
+    if (state.popoverOpen) return;
     fadeTimer = window.setTimeout(() => {
       state = fadeHudIfIdle(state);
       syncHudChrome();
-    }, CONFIG.hud.fadeDelayMs);
+    }, 3_000);
   };
 
   const wakeAndRearm = () => {
@@ -121,6 +125,7 @@ export function setupHUD(onToggleDebug?: () => void): () => void {
   };
 
   btnSettings?.addEventListener("click", () => {
+    onOpenSettings?.();
     state = togglePopover(state);
     if (state.popoverOpen) {
       clearFadeTimer();
@@ -160,6 +165,7 @@ export function setupHUD(onToggleDebug?: () => void): () => void {
       if (!scaleId) return;
       setScale(scaleId);
       saveSettings({ scaleId });
+      rippleEvents.emit("track", { name: "scale_selected", props: { scale: scaleId } });
       syncChoices();
     });
   });
@@ -185,6 +191,18 @@ export function setupHUD(onToggleDebug?: () => void): () => void {
 
   btnDebug?.addEventListener("click", () => {
     onToggleDebug?.();
+  });
+
+  document.getElementById("btn-orchestra")?.addEventListener("click", () => {
+    rippleEvents.emit("track", { name: "pro_feature_clicked", props: { feature_name: "orchestra" } });
+  });
+
+  const btnPro = document.getElementById("btn-pro");
+  btnPro?.addEventListener("click", () => {
+    btnPro.dataset.openPending = "1";
+    onOpenSettings?.();
+    rippleEvents.emit("track", { name: "pro_feature_clicked", props: { feature_name: "pro_pill" } });
+    window.dispatchEvent(new Event("ripple:open-pro"));
   });
 
   const onWindowPointerDown = (e: Event) => {

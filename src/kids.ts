@@ -132,7 +132,7 @@ export function initKids(canvas: HTMLCanvasElement): KidsController {
   const layer = createCharacterLayer(canvas);
   const gate = createSfxGate(3, 220);
   const surprises = createSurpriseCounter(5, 9);
-  const timer = createSleepTimer(25_000);
+  const timer = createSleepTimer(30_000);
   timer.setMinutes(settings.sleepMinutes);
 
   const recentCharacters: CharacterId[] = [];
@@ -328,6 +328,12 @@ export function initKids(canvas: HTMLCanvasElement): KidsController {
       const minutes = Number(btn.dataset.sleep);
       const saved = saveKidsSettings({ sleepMinutes: minutes });
       timer.setMinutes(saved.sleepMinutes);
+      if (saved.sleepMinutes > 0) {
+        rippleEvents.emit("track", {
+          name: "bedtime_timer_started",
+          props: { duration_minutes: saved.sleepMinutes },
+        });
+      }
       syncKidsChoices();
     });
   });

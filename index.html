@@ -218,6 +218,32 @@
         flex-direction: column;
         gap: 12px;
         color: #f1f5f9;
+        max-height: min(78vh, 640px);
+        overflow-y: auto;
+      }
+
+      .pro-locked::after {
+        content: " 🔒";
+        font-size: 14px;
+        opacity: 0.78;
+      }
+
+      .pro-card {
+        padding: 10px 12px;
+        border-radius: 12px;
+        background: rgba(14, 116, 144, 0.22);
+        border: 1px solid rgba(125, 211, 252, 0.28);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .tip-link {
+        font-size: 14px;
+        color: #94a3b8;
+        text-align: center;
+        text-decoration: underline;
+        padding: 4px 0;
       }
 
       .setting-group {
@@ -287,6 +313,7 @@
       /* Settings stay behind the parent area (press and hold) */
       html.kids #btn-settings { display: none; }
       html.kids.parent-open #btn-settings { display: inline-flex; }
+      html.kids:not(.parent-open) #hud-bar { margin-right: 64px; }
 
       /* No reading needed: a hopping frog and an expanding ring say "tap me" */
       .notice-frog { display: none; }
@@ -470,6 +497,10 @@
           <span aria-hidden="true">🛠️</span>
         </button>
 
+        <button id="btn-pro" type="button" class="hud-btn" aria-label="Ripple Pro plans and pricing" title="Ripple Pro plans &amp; pricing">
+          <span aria-hidden="true">✨</span><span>Pro</span>
+        </button>
+
         <button id="btn-settings" class="hud-btn" aria-label="Sound and motion settings" aria-expanded="false" aria-controls="settings-popover" title="Sound & motion settings">
           <span aria-hidden="true">⚙️</span><span>Settings</span>
         </button>
@@ -492,6 +523,8 @@
             <button type="button" class="choice-btn" data-scale="raga_bhoopali">Raga Bhoopali</button>
             <button type="button" class="choice-btn" data-scale="hirajoshi">Japanese Hirajoshi</button>
             <button type="button" class="choice-btn" data-scale="blues">Minor Blues</button>
+            <button type="button" class="choice-btn" data-scale="tibetan_bowl">Tibetan Singing Bowl</button>
+            <button type="button" class="choice-btn" data-scale="kalimba_pentatonic">Kalimba Pentatonic</button>
           </div>
         </div>
 
@@ -535,6 +568,23 @@
             <button type="button" class="choice-btn" data-sleep="0">Off</button>
             <button type="button" class="choice-btn" data-sleep="10">10 min</button>
             <button type="button" class="choice-btn" data-sleep="20">20 min</button>
+            <button type="button" class="choice-btn" data-sleep="30">30 min</button>
+            <button type="button" class="choice-btn" data-sleep="45">45 min</button>
+            <button type="button" class="choice-btn" data-sleep="60">60 min</button>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-label">Ambient sound</div>
+          <div id="group-ambient" class="choice-row">
+            <button type="button" class="choice-btn selected" data-ambient="off">Off</button>
+            <button type="button" class="choice-btn" data-ambient="rain">Soft Rain</button>
+            <button type="button" class="choice-btn" data-ambient="crickets">Night Crickets</button>
+            <button type="button" class="choice-btn" data-ambient="wind">Warm Wind</button>
+          </div>
+          <div class="volume-row">
+            <input id="slider-ambient-volume" type="range" min="0" max="100" step="1" value="45" aria-label="Ambient sound volume" style="flex:1;min-height:36px;accent-color:#7dd3fc;" />
+            <span id="label-ambient-volume" class="volume-value">45%</span>
           </div>
         </div>
 
@@ -545,7 +595,25 @@
           </div>
         </div>
 
+        <div id="pro-upgrade-card" class="pro-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <strong style="font-size:14px;">✨ Unlock Ripple Pro (Lifetime)</strong>
+            <span id="pro-status-badge" style="font-size:14px;color:#7dd3fc;">Free</span>
+          </div>
+          <p style="font-size:14px;color:#cbd5e1;line-height:1.4;">Extra scales (Tibetan Bowl, Kalimba, Raga, Hirajoshi, Blues), 30/45/60 min sleep timers &amp; ambient layers.</p>
+          <button type="button" id="btn-open-pro-sheet" class="choice-btn selected">Unlock Ripple Pro</button>
+          <button type="button" id="btn-toggle-license" class="choice-btn" aria-expanded="false" aria-controls="pro-license-form" style="font-size:14px;">Already own Pro? Enter license key</button>
+          <div id="pro-license-form" hidden style="display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;gap:6px;">
+              <input id="input-license-key" type="text" placeholder="License key" aria-label="License key" style="flex:1;min-height:36px;padding:4px 8px;border-radius:8px;border:1px solid rgba(148,163,184,0.35);background:#0f172a;color:#f8fafc;font-size:14px;" />
+              <button type="button" id="btn-activate-license" class="choice-btn selected">Activate</button>
+            </div>
+            <span id="pro-license-msg" style="font-size:14px;min-height:16px;"></span>
+          </div>
+        </div>
+
         <p class="kids-note kids-only">No sound on an iPhone? Switch off Silent mode (the side switch) and turn the volume up.</p>
+        <a id="link-tip-jar" class="tip-link" href="https://ko-fi.com/ripplepond" target="_blank" rel="noopener noreferrer">Support Ripple (Tip Jar)</a>
       </div>
     </div>
 

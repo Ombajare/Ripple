@@ -186,17 +186,21 @@ function main(): void {
   const stopLoop = startLoop();
 
   // ── 4. Wire settings HUD ──────────────────────────────────────────────────
-  setupHUD(() => subsystems.toggleDebugPanel());
+  setupHUD(
+    () => subsystems.toggleDebugPanel(),
+    () => subsystems.onFirstInput(),
+  );
 
   // ── 5. Expose Global Utilities for Console / Script Access ────────────────
   if (typeof window !== "undefined") {
-    const win = window as unknown as Record<string, unknown>;
-    win.toggleDebugPanel = () => subsystems.toggleDebugPanel();
-    win.downloadAnalyticsCSV = () => subsystems.downloadAnalyticsCSV();
-    win.exportMeasurementsJSON = () => subsystems.exportMeasurementsJSON();
-    win.getRippleAnalytics = () => subsystems.getRippleAnalytics();
-    win.downloadFeelTestCSV = () => subsystems.downloadFeelTestCSV();
-    win.showObservationForm = () => subsystems.showObservationForm();
+    Object.assign(window, {
+      toggleDebugPanel: () => subsystems.toggleDebugPanel(),
+      downloadAnalyticsCSV: () => subsystems.downloadAnalyticsCSV(),
+      exportMeasurementsJSON: () => subsystems.exportMeasurementsJSON(),
+      getRippleAnalytics: () => subsystems.getRippleAnalytics(),
+      downloadFeelTestCSV: () => subsystems.downloadFeelTestCSV(),
+      showObservationForm: () => subsystems.showObservationForm(),
+    });
   }
 
   // ── 6. HMR Cleanup ────────────────────────────────────────────────────────

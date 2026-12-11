@@ -453,7 +453,7 @@ export function playInterferenceReward(lowerFreq: number, yNorm = 0.5): boolean 
 function findMagneticGridTime(nowAudioTime: number): number | null {
   if (!magneticTimingEnabled) return null;
 
-  const step = CONFIG.timing.stepDurationS;
+  const step = 60 / (CONFIG.timing.bpm * 2);
   const swing = CONFIG.timing.swingRatio;
   const windowS = CONFIG.timing.magneticWindowS;
 
